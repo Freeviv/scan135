@@ -126,9 +126,37 @@ TEST(PowerOnPlan, KeepsLowBankDefaultsAndAfe)
     root["114"] = std::vector<std::uint8_t>{0x80};
     root["@"] = std::vector<std::uint8_t>{0x00, 0xF8, 0x01, 0x80};
 
-    const PowerOnPlan plan = make_power_on_plan(root);
+    const PowerOnPlan plan = make_power_on_plan(root, PowerOnOptions{false});
     EXPECT_THAT(plan.defaults, ElementsAreArray(std::vector<genesys::RegisterWrite>{{0x01, 0x22}, {0x4F, 0x63}}));
     EXPECT_THAT(plan.afe, ElementsAreArray(std::vector<config::AfeWrite>{{0x00, 0xF8}, {0x01, 0x80}}));
+}
+
+TEST(PowerOnPlan, NewerDriverRegistersByDefault)
+{
+    config::Settings root;
+    root["0"] = std::vector<std::uint8_t>{0x01, 0x22, 0x91, 0x2A};
+    root["114"] = std::vector<std::uint8_t>{0x80};
+    root["115"] = std::vector<std::uint8_t>{0x80};
+    root["@"] = std::vector<std::uint8_t>{0x00, 0xF8};
+
+    const PowerOnPlan plan = make_power_on_plan(root);
+    std::vector<genesys::RegisterWrite> expected{{0x01, 0x22}};
+    for (std::uint16_t reg = 0x8A; reg <= 0x92; ++reg) {
+        expected.push_back({reg, 0x00}); // zero wins over the table, as recorded (091=00)
+    }
+    expected.push_back({0x114, 0x80});
+    expected.push_back({0x115, 0x80});
+    EXPECT_THAT(plan.defaults, ElementsAreArray(expected));
+}
+
+TEST_F(PowerOnTest, NewerDriverRegistersGoInTheirOwnTransfer)
+{
+    answer_like_recording();
+    plan.defaults = {{0x0B, 0x6C}, {0x8A, 0x00}, {0x114, 0x80}, {0x115, 0x80}};
+    static_cast<void>(power_on(protocol, plan));
+    // recording04 at 0.660 s: "WREG 114=80 115=80" right after the table.
+    EXPECT_EQ(scanner.log[2], "WREG 00b=6c 08a=00");
+    EXPECT_EQ(scanner.log[3], "WREG 114=80 115=80");
 }
 
 TEST(PowerOnPlan, RequiresRegisterTableAndAfe)
@@ -145,11 +173,36 @@ TEST(PowerOnPlan, RequiresRegisterTableAndAfe)
 // --- vendor model file (optional) ------------------------------------------
 
 #ifdef SCAN135_VENDOR_INI_PATH
+TEST(PowerOnPlan, VendorPlanMatchesNewerDriver)
+{
+    const config::DeviceConfig config(config::RegistryIni::load(SCAN135_VENDOR_INI_PATH), kPlustekVendorId,
+                                      kOpticFilm135iProductId);
+    const PowerOnPlan plan = make_power_on_plan(config.resolve(""));
+
+    // recording04 (newer driver) at 0.652..0.660 s: every register it wrote,
+    // sorted. Its transfers are split differently, the values are the same.
+    const std::string recorded =
+        "001=22 002=78 003=20 004=02 005=48 006=18 007=00 008=00 009=00 00a=48 00b=6c 00c=00 00d=00 011=00 012=04 "
+        "013=08 014=01 015=80 016=01 017=0c 018=14 019=00 01a=00 01b=00 01c=00 01d=00 01e=10 01f=00 020=0c 021=00 "
+        "022=1a 023=00 024=1a 025=00 026=00 027=00 02b=20 02c=12 02d=c0 030=ee 031=80 032=1f 033=8e 034=80 035=fb "
+        "036=fc 037=21 038=60 039=02 03a=00 03b=00 03c=00 03d=00 03e=00 03f=01 04f=63 052=07 053=09 054=0b 055=01 "
+        "056=03 057=05 05a=12 05b=00 05c=00 05e=1f 05f=07 060=00 061=00 063=20 067=7f 068=7f 069=01 070=06 071=09 "
+        "072=08 073=09 074=00 075=00 076=00 077=00 078=00 079=00 07a=00 07b=00 07c=00 07d=00 07e=75 07f=30 080=00 "
+        "081=22 082=00 083=01 084=18 085=00 086=00 087=00 08a=00 08b=00 08c=00 08d=00 08e=00 08f=00 090=00 091=00 "
+        "092=00 093=00 094=00 095=00 09d=08 0a0=09 0a4=00 0a5=20 0a6=00 0a7=00 0a8=00 0a9=00 0aa=00 0ab=30 0b8=00 "
+        "0b9=38 0ba=00 0bd=00 0be=00 0bf=00 114=80 115=80";
+    std::string ours;
+    for (const auto& w : plan.defaults) {
+        ours += (ours.empty() ? "" : " ") + util::to_hex(w.address, 3) + "=" + util::to_hex(w.value, 2);
+    }
+    EXPECT_EQ(ours, recorded);
+}
+
 TEST_F(PowerOnTest, VendorPlanWritesRecordedDefaultTable)
 {
     const config::DeviceConfig config(config::RegistryIni::load(SCAN135_VENDOR_INI_PATH), kPlustekVendorId,
                                       kOpticFilm135iProductId);
-    plan = make_power_on_plan(config.resolve(""));
+    plan = make_power_on_plan(config.resolve(""), PowerOnOptions{false});
     answer_like_recording();
     static_cast<void>(power_on(protocol, plan));
 

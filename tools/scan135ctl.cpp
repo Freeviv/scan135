@@ -3,8 +3,10 @@
 //   scan135ctl probe                       open the device and print its endpoints
 //   scan135ctl read-reg <addr>             read one ASIC register (hex address)
 //   scan135ctl dump-config <ini> <mode>    print registers resolved from a model file
-//   scan135ctl init <ini>                  run the power-on initialisation (register writes;
-//                                          no motor or flash access)
+//   scan135ctl init <ini> [--older-driver-sequence]
+//                                          run the power-on initialisation (register writes;
+//                                          no motor or flash access); the option leaves out the
+//                                          registers only the newer Windows driver writes
 //   scan135ctl load [seconds]              wait for a holder being pushed in, then feed it (motor)
 //   scan135ctl feed                        feed now (motor); only grips a holder that is being
 //                                          pushed in, so normally use load
@@ -51,7 +53,7 @@ void print_usage()
                  "  scan135ctl probe\n"
                  "  scan135ctl read-reg <hex-address>\n"
                  "  scan135ctl dump-config <model.ini> <mode, e.g. Positive/Color/1200>\n"
-                 "  scan135ctl init <model.ini>\n"
+                 "  scan135ctl init <model.ini> [--older-driver-sequence]\n"
                  "  scan135ctl load [seconds, default 60]\n"
                  "  scan135ctl feed\n"
                  "  scan135ctl watch [seconds, default 60]\n"
@@ -122,13 +124,15 @@ int cmd_dump_config(const std::string& ini_path, std::string_view mode)
     return kExitOk;
 }
 
-int cmd_init(const std::string& ini_path)
+int cmd_init(const std::string& ini_path, bool older_driver_sequence)
 {
     using namespace scan135::config;
     // Parse the model file before opening the device: a bad file never leads to USB traffic.
     const DeviceConfig config(RegistryIni::load(ini_path), scan135::kPlustekVendorId,
                               scan135::kOpticFilm135iProductId);
-    const auto plan = scan135::device::make_power_on_plan(config.resolve(""));
+    scan135::device::PowerOnOptions options;
+    options.newer_driver_registers = !older_driver_sequence;
+    const auto plan = scan135::device::make_power_on_plan(config.resolve(""), options);
 
     const auto transport =
         scan135::usb::LibusbTransport::open(scan135::kPlustekVendorId, scan135::kOpticFilm135iProductId);
@@ -136,7 +140,8 @@ int cmd_init(const std::string& ini_path)
     const auto report = scan135::device::power_on(protocol, plan);
 
     const bool holder = (report.gpio_inputs & scan135::device::kGpioHolderAbsent) == 0;
-    std::cout << "power-on done (" << plan.defaults.size() << " registers, " << plan.afe.size() << " AFE values)\n"
+    std::cout << "power-on done (" << plan.defaults.size() << " registers, " << plan.afe.size() << " AFE values, "
+              << (older_driver_sequence ? "older" : "newer") << " driver sequence)\n"
               << "  status at attach: " << hex(report.status_at_attach, 2) << '\n'
               << "  status now:       " << hex(report.status, 2) << '\n'
               << "  gpio inputs 0x31: " << hex(report.gpio_inputs, 2) << (holder ? " (holder inserted)" : " (no holder)")
@@ -315,7 +320,10 @@ int run(const std::vector<std::string>& args)
         return cmd_read_register(args[1]);
     }
     if (command == "init" && args.size() == 2) {
-        return cmd_init(args[1]);
+        return cmd_init(args[1], false);
+    }
+    if (command == "init" && args.size() == 3 && args[2] == "--older-driver-sequence") {
+        return cmd_init(args[1], true);
     }
     if (command == "load" && (args.size() == 1 || args.size() == 2)) {
         return cmd_load(args.size() == 2 ? std::string_view(args[1]) : std::string_view("60"));

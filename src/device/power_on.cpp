@@ -66,11 +66,22 @@ std::uint8_t wait_for_power(genesys::Protocol& protocol)
 
 } // namespace
 
-PowerOnPlan make_power_on_plan(const config::Settings& root)
+PowerOnPlan make_power_on_plan(const config::Settings& root, const PowerOnOptions& options)
 {
     PowerOnPlan plan;
-    for (const auto& write : config::asic_registers(root).to_writes()) {
-        if (write.address < kHighBankStart) {
+    genesys::RegisterSet registers = config::asic_registers(root);
+    if (registers.empty()) {
+        throw ConfigError("power-on: the device root section has no register table (\"0\")");
+    }
+    if (options.newer_driver_registers) {
+        for (std::uint16_t reg = kNewerDriverZeroFirst; reg <= kNewerDriverZeroLast; ++reg) {
+            registers.set(reg, 0x00);
+        }
+    }
+    // to_writes() is in address order, so the 0x1xx registers come last and
+    // Protocol::write_registers() sends them in their own transfer.
+    for (const auto& write : registers.to_writes()) {
+        if (options.newer_driver_registers || write.address < kHighBankStart) {
             plan.defaults.push_back(write);
         }
     }

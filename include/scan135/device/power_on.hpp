@@ -28,12 +28,31 @@ inline constexpr std::uint8_t kGpioHolderAbsent = 0x08;
 /// clock setup (the Windows driver saw it set on the first read).
 inline constexpr int kMaxPowerPolls = 10;
 
+/// Choices for building the power-on plan.
+struct PowerOnOptions {
+    /// Also write the registers that only the newer Windows driver writes at
+    /// power-on (recording04, a newer QuickScan installation; NOTES.md
+    /// "Recording04"): 0x8A..0x92 = 0 and the root section's high-bank values
+    /// (0x114 = 0x115 = 0x80). Off = the older driver's sequence (recording00..03).
+    ///
+    /// Measured on the hardware, neither changes the scanner's behaviour:
+    /// 0x114/0x115 already hold 0x80 after switching on, and 0x8A..0x92 are
+    /// written again before every holder move and calibration. Default on,
+    /// to follow the newer driver.
+    bool newer_driver_registers{true};
+};
+
+/// Registers the newer driver additionally zeroes at power-on.
+inline constexpr std::uint16_t kNewerDriverZeroFirst = 0x8A;
+inline constexpr std::uint16_t kNewerDriverZeroLast = 0x92;
+
 /// Device-specific inputs of the sequence, taken from the model file.
 struct PowerOnPlan {
     /// Register defaults of the device root section (INI "0" plus root
-    /// overrides such as "4f.f0", "7e", "3b"); low bank (0x000-0x0FF) only,
-    /// in address order. The Windows driver does not write the 0x1xx
-    /// registers of the root section during power-on.
+    /// overrides such as "4f.f0", "7e", "3b"), in address order. With
+    /// PowerOnOptions::newer_driver_registers also 0x8A..0x92 = 0 and the
+    /// root's 0x1xx registers (written last, in their own transfer, as the
+    /// newer driver does); without, low bank only.
     std::vector<genesys::RegisterWrite> defaults;
     /// Analog front end registers (INI "@").
     std::vector<config::AfeWrite> afe;
@@ -42,7 +61,7 @@ struct PowerOnPlan {
 /// Builds the plan from the settings of the device root section
 /// (DeviceConfig::resolve("")). Throws ConfigError if the root section has no
 /// register table or no AFE values.
-[[nodiscard]] PowerOnPlan make_power_on_plan(const config::Settings& root);
+[[nodiscard]] PowerOnPlan make_power_on_plan(const config::Settings& root, const PowerOnOptions& options = {});
 
 /// Values read during the sequence, for diagnostics.
 struct PowerOnReport {

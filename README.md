@@ -76,11 +76,17 @@ upload to 0x10014000 as `shading_final.bin`, e.g. the bulk-OUT files of
 ./build/debug/tools/scan135ctl probe
 ./build/debug/tools/scan135ctl read-reg 0x101
 ./build/debug/tools/scan135ctl init path/to/Scanapi_07b3_1436.ini   # writes registers; no motor or flash access
+./build/debug/tools/scan135ctl init path/to/Scanapi_07b3_1436.ini --older-driver-sequence
 ./build/debug/tools/scan135ctl load    # wait until a holder is pushed in, then pull it in (motor)
 ./build/debug/tools/scan135ctl watch   # print button/holder events and sensor changes (read-only)
 ./build/debug/tools/scan135ctl calibrate path/to/Scanapi_07b3_1436.ini   # lamp on ~3 s, no motor
 ./build/debug/tools/scan135ctl eject   # push it out again (motor)
 ```
+
+`init` follows the power-on of the newer Windows software, which also writes
+0x8A–0x92 = 0 and 0x114/0x115 from the model file. `--older-driver-sequence` leaves
+those out, as older versions of the Windows software do. On the hardware both give the
+same result (see NOTES.md, "Recording04").
 
 Device access without root: install `packaging/udev/60-scan135.rules` to
 `/etc/udev/rules.d/` and replug the scanner. Local desktop users get access via

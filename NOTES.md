@@ -279,8 +279,13 @@ Files: `recording04/{1200,1800,2400}dpi_positive_ir.pcapng.gz` (no `scan_sequenc
 - New: here the driver's power-on writes a superset of the default table: first a motor block (0x1C, 0x02 = 78,
   0x3D..0x3F = 000001, 0x7D..0x7F, **0x8A..0x92 = 00**), then the table, then **0x114 = 0x115 = 0x80** (the INI root
   values, which no earlier recording ever wrote). It also writes 0x114/0x115 again before the scan. The end state
-  otherwise equals the older power-on. Cause unknown (different driver path or version?). `device::power_on()`
-  follows the older recordings and does not write 0x8A..0x92 or 0x114/0x115; the holder moves set 0x8A..0x92.
+  otherwise equals the older power-on. Cause: **a newer installation of the Windows software** (confirmed by the
+  user; recording00..03 came from an older one).
+- Effect, measured on the hardware: none. 0x114/0x115 read 0x80 after switching on, before we ever wrote them (it is
+  the chip's reset value), and 0x8A..0x92 are written again before every holder move and calibration.
+  `device::power_on()` follows the **newer** driver by default (`PowerOnOptions::newer_driver_registers`, 127
+  register writes); `scan135ctl init <ini> --older-driver-sequence` uses the older one (116). Both verified on the
+  scanner (status 0xD0 afterwards).
 
 ## Scan planning (derived 2026-11-29 from all recordings) → `genesys::plan_scan()`
 Final-scan registers that the Windows driver computes, next to the static ones from the INI. Each rule below matches
