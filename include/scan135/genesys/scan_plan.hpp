@@ -20,7 +20,7 @@ inline constexpr std::size_t kSlopeTableEntries = 256;
 using SlopeTable = std::array<std::uint16_t, kSlopeTableEntries>;
 
 /// AHB address of motor slope table n (0..4). The scan uses tables 0..2, the
-/// fast moves (holder feed/eject) tables 3 and 4.
+/// fast moves (holder feed/eject, moves around a scan) tables 3 and 4.
 [[nodiscard]] constexpr std::uint32_t slope_table_address(unsigned table) noexcept
 {
     return kAhbImageBuffer + (0x4000U * table);
@@ -42,8 +42,11 @@ using SlopeTable = std::array<std::uint16_t, kSlopeTableEntries>;
 /// 0xA4/0xA5 and 0xAA/0xAB).
 [[nodiscard]] std::size_t acceleration_entries(const SlopeTable& table) noexcept;
 
-/// Slope table of the fast moves (holder feed, eject), captured, ends at 751.
+/// Slope table of the fast moves around a scan, captured, ends at 751.
 [[nodiscard]] const SlopeTable& fast_move_slope_table() noexcept;
+
+/// Slope table of the holder feed and eject moves, captured, ends at 800.
+[[nodiscard]] const SlopeTable& holder_move_slope_table() noexcept;
 
 /// A slope table as uploaded with Protocol::ahb_write (u16 little endian).
 [[nodiscard]] usb::Bytes slope_table_bytes(const SlopeTable& table);

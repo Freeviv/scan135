@@ -24,7 +24,8 @@ add_executable(scan135_tests
     test_device_config.cpp
     test_vendor_ini.cpp
     test_text.cpp
-    test_power_on.cpp)
+    test_power_on.cpp
+    test_holder.cpp)
 
 target_link_libraries(scan135_tests PRIVATE
     scan135::core

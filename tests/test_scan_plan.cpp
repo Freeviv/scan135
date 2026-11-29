@@ -78,6 +78,15 @@ TEST(SlopeTable, FastMoveTableEndsAt751)
     EXPECT_TRUE(std::is_sorted(t.crbegin(), t.crend()));
 }
 
+TEST(SlopeTable, HolderMoveTableEndsAt800)
+{
+    const SlopeTable& t = holder_move_slope_table();
+    EXPECT_EQ(t.front(), 58823);
+    EXPECT_EQ(t.back(), 800);
+    EXPECT_TRUE(std::is_sorted(t.crbegin(), t.crend()));
+    EXPECT_NE(t, fast_move_slope_table());
+}
+
 TEST(SlopeTable, BytesAreLittleEndian)
 {
     const usb::Bytes bytes = slope_table_bytes(scan_slope_table(14000));

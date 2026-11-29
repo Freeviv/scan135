@@ -1,7 +1,7 @@
+#include "fake_scanner.hpp"
 #include "scan135/device/power_on.hpp"
 #include "scan135/device_ids.hpp"
 #include "scan135/error.hpp"
-#include "scan135/usb/transport.hpp"
 #include "scan135/util/text.hpp"
 
 #include <gmock/gmock.h>
@@ -17,67 +17,8 @@
 namespace scan135::device {
 namespace {
 
+using test::FakeScanner;
 using ::testing::ElementsAreArray;
-
-/// Fake scanner that answers register reads from per-register queues and logs
-/// every Genesys-level operation in the format of tools/capture/decode_usbpcap.py
-/// ("RREG 101", "WREG 001=22 002=78", "8C 10=0d"), so expectations can be
-/// copied from the recordings. Write acknowledge polls are answered, not logged.
-class FakeScanner : public usb::Transport {
-public:
-    std::map<std::uint16_t, std::deque<std::uint8_t>> reads;
-    std::vector<std::string> log;
-
-    void control_out(const usb::ControlSetup& setup, const usb::Bytes& data) override
-    {
-        if ((setup.value & 0xFFU) == genesys::kValueSetRegister) {
-            const unsigned bank = setup.value & genesys::kHighBankFlag;
-            std::string line = "WREG";
-            for (std::size_t i = 0; i + 1 < data.size(); i += 2) {
-                line += ' ' + util::to_hex(bank | data[i], 3) + '=' + util::to_hex(data[i + 1], 2);
-            }
-            log.push_back(line);
-        }
-        else if (setup.value == genesys::kValueWrite0x8C) {
-            log.push_back("8C " + util::to_hex(setup.index, 2) + '=' + util::to_hex(data.at(0), 2));
-        }
-        else {
-            log.push_back("OUT " + util::to_hex(setup.value, 4) + '/' + util::to_hex(setup.index, 4));
-        }
-    }
-
-    usb::Bytes control_in(const usb::ControlSetup& setup, std::size_t /*length*/) override
-    {
-        if ((setup.value & 0xFFU) == genesys::kValueGetRegister && setup.index == genesys::kIndexWriteAck) {
-            return {genesys::kWriteAckReady};
-        }
-        if ((setup.value & 0xFFU) == genesys::kValueGetRegister &&
-            (setup.index & 0xFFU) == genesys::kIndexReadRegister) {
-            const auto address =
-                static_cast<std::uint16_t>((setup.value & genesys::kHighBankFlag) | (setup.index >> 8U));
-            log.push_back("RREG " + util::to_hex(address, 3));
-            auto& queue = reads[address];
-            if (queue.empty()) {
-                throw std::logic_error("unexpected read of register " + util::to_hex(address, 3));
-            }
-            const std::uint8_t value = queue.front();
-            if (queue.size() > 1) {
-                queue.pop_front(); // the last value repeats
-            }
-            return {value, genesys::kReadAck};
-        }
-        log.push_back("IN " + util::to_hex(setup.value, 4) + '/' + util::to_hex(setup.index, 4));
-        return {0};
-    }
-
-    void bulk_out(const usb::Bytes& /*data*/) override { log.emplace_back("BULK OUT"); }
-    usb::Bytes bulk_in(std::size_t /*length*/) override
-    {
-        log.emplace_back("BULK IN");
-        return {};
-    }
-    usb::Bytes interrupt_in(std::size_t /*length*/, std::chrono::milliseconds /*timeout*/) override { return {}; }
-};
 
 class PowerOnTest : public ::testing::Test {
 protected:

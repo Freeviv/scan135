@@ -278,7 +278,8 @@ IR. `tests/test_scan_plan.cpp` checks every case.
 - **Motor scan speed**: slope tables 0–2 (AHB 0x10000000 + n·0x4000, 256 × u16) = max(ramp[i], P), with the fixed
   captured acceleration ramp (54484, 16345, 11122, … 1170) and the plateau
   **P = ⌊T × exposures × dpi / 3600⌋, T = 7000 (14000 at 7200 dpi)**, which gives 1166, 2333, 4666, 7000, 9333, 14000,
-  28000 and 56000. The fast moves (tables 3/4) always use a second captured ramp ending at 751.
+  28000 and 56000. The fast moves around a scan (tables 3/4) use a second captured ramp ending at 751; **holder feed and eject use a
+  third one** (58823, 17391, 11834, … 800), identical in every recording → `holder_move_slope_table()`.
 - **0xA4/0xA5 = 0xAA/0xAB** = number of slope-table entries up to and including the first plateau entry (117, 35, 11,
   6, 4, 3, 2, 1).
 - **0x28..0x2A = 10807 + 44·(no IR) + transferred_px / k**, k = 4 for ≤1800 dpi (binned) and 2 for ≥2400 dpi. The
@@ -326,6 +327,10 @@ Still open — to record or check (USBPcap with full snaplen, **plus a `scan_seq
   Result: status 0x40 → **0xD0**, 0x32 = 03, 0x0B/0x13/0x4F/0x7E read back as written; running it again is harmless.
   The GPIO steps are read-modify-write (0x31 bit 7 low/high, 0x32 bit 1 low/high, then 0x32 bit 0). The last step
   only ever showed 03 → 03, so whether it sets bit 0 (INI `LoaderInterruptReg`) or bit 1 is not yet known.
+- ~~**Holder feed/eject on hardware**~~ → **done 2026-11-29**: `scan135ctl feed` / `eject` (`device::feed_holder()` /
+  `eject_holder()`), empty slide holder. Feed 2.4 s, ends at 0xD8 (home sensor), 0x32 = 05, 0x31 = f7; eject 1.4 s,
+  ends at 0xF8, then 0xF0 / 0x31 = ff once the holder is out, as recorded. 0x32 reads 1f → 1b afterwards: its upper
+  bits are inputs. Not done (unknown if needed): the driver's ~190 ms polling loop while a holder is inside.
 - Not possible / not needed: 300 dpi (the scanner INI has a section for it, but the application offers only
   600/1200/1800/2400/3600/7200: `OpticFilm.ini` `SupportWhichDPI=2016` = bits 5..10, assuming a 75/100/150/200/300/…
   list), preview (the application has none; every recording contains exactly one scan, so the

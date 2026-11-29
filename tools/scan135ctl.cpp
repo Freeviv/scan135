@@ -5,10 +5,13 @@
 //   scan135ctl dump-config <ini> <mode>    print registers resolved from a model file
 //   scan135ctl init <ini>                  run the power-on initialisation (register writes;
 //                                          no motor or flash access)
+//   scan135ctl feed                        pull an inserted film holder in (moves the motor)
+//   scan135ctl eject                       push the film holder out (moves the motor)
 //
-// Apart from init, only read-only device operations are offered on purpose.
+// init, feed and eject change the device state; everything else only reads.
 
 #include "scan135/config/device_config.hpp"
+#include "scan135/device/holder.hpp"
 #include "scan135/device/power_on.hpp"
 #include "scan135/device_ids.hpp"
 #include "scan135/error.hpp"
@@ -37,7 +40,9 @@ void print_usage()
                  "  scan135ctl probe\n"
                  "  scan135ctl read-reg <hex-address>\n"
                  "  scan135ctl dump-config <model.ini> <mode, e.g. Positive/Color/1200>\n"
-                 "  scan135ctl init <model.ini>\n";
+                 "  scan135ctl init <model.ini>\n"
+                 "  scan135ctl feed\n"
+                 "  scan135ctl eject\n";
 }
 
 std::string hex(unsigned value, std::size_t width)
@@ -125,6 +130,18 @@ int cmd_init(const std::string& ini_path)
     return kExitOk;
 }
 
+int cmd_holder_move(bool feed)
+{
+    const auto transport =
+        scan135::usb::LibusbTransport::open(scan135::kPlustekVendorId, scan135::kOpticFilm135iProductId);
+    scan135::genesys::Protocol protocol(*transport);
+    const auto timing = scan135::device::default_motion_timing();
+    const auto report = feed ? scan135::device::feed_holder(protocol, timing)
+                             : scan135::device::eject_holder(protocol, timing);
+    std::cout << (feed ? "holder fed in" : "holder ejected") << ", status " << hex(report.status, 2) << '\n';
+    return kExitOk;
+}
+
 int run(const std::vector<std::string>& args)
 {
     if (args.empty()) {
@@ -140,6 +157,9 @@ int run(const std::vector<std::string>& args)
     }
     if (command == "init" && args.size() == 2) {
         return cmd_init(args[1]);
+    }
+    if ((command == "feed" || command == "eject") && args.size() == 1) {
+        return cmd_holder_move(command == "feed");
     }
     if (command == "dump-config" && args.size() == 3) {
         return cmd_dump_config(args[1], args[2]);
