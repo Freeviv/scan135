@@ -271,6 +271,17 @@ files; contents inferred.
 - `image::read_holder_code()` / `classify_holder()` — optical holder detection.
 - Not yet: scan planning (LINCNT, 0x28..0x2B, 0xA4..0xAB, motor tables), calibration, the scan state machine.
 
+## Recording04 (2026-11-29): positive IR at 1200/1800/2400 dpi (repeat)
+Files: `recording04/{1200,1800,2400}dpi_positive_ir.pcapng.gz` (no `scan_sequence.txt`).
+- **IR was on**: the register state at the start of each final scan is identical to the recording02 IR sweep at the
+  same resolution (0x2B = 0x0D / 0x10 / 0x1B again), apart from 0x5E (last AFE byte). So the scan registers, 0x2B
+  included, are reproducible across sessions. **These recordings do not answer check B** (that needs IR *off*).
+- New: here the driver's power-on writes a superset of the default table: first a motor block (0x1C, 0x02 = 78,
+  0x3D..0x3F = 000001, 0x7D..0x7F, **0x8A..0x92 = 00**), then the table, then **0x114 = 0x115 = 0x80** (the INI root
+  values, which no earlier recording ever wrote). It also writes 0x114/0x115 again before the scan. The end state
+  otherwise equals the older power-on. Cause unknown (different driver path or version?). `device::power_on()`
+  follows the older recordings and does not write 0x8A..0x92 or 0x114/0x115; the holder moves set 0x8A..0x92.
+
 ## Scan planning (derived 2026-11-29 from all recordings) → `genesys::plan_scan()`
 Final-scan registers that the Windows driver computes, next to the static ones from the INI. Each rule below matches
 **every** captured final scan: 600 dpi with and without IR, negative, the 1200–7200 dpi IR sweep and 7200 dpi without
