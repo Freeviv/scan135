@@ -1,0 +1,17 @@
+# Build output
+/build/
+/.cache/
+compile_commands.json
+__pycache__/
+*.pyc
+
+# Vendor software: proprietary, analysed locally only - do not commit.
+/Plustek/
+
+# USB captures and hardware dumps (several GB, contain real scans) - local only.
+/open_questions/
+*.pcapng
+*.pcapng.gz
+
+# Local Claude Code settings
+/.claude/

@@ -1,0 +1,110 @@
+# scan135 — native driver library for the Plustek OpticFilm 135i
+
+C++17 library to drive the Plustek OpticFilm 135i film scanner (USB `07b3:1436`)
+without the vendor software. Linux first; the USB layer uses libusb, so macOS
+and Windows (with WinUSB) are possible. Reverse-engineering notes: [NOTES.md](NOTES.md).
+
+> **Status: work in progress — it cannot scan yet.** The USB protocol, the
+> scanner's model file, scan planning (registers per resolution/mode/holder) and
+> the image post-processing are decoded and unit tested against USB captures of
+> the Windows driver. On the real scanner, only read-only access has been tested
+> so far (`scan135ctl probe` / `read-reg`). Device initialisation, calibration and
+> the scan itself come next; see [Roadmap](#roadmap).
+
+## Layout
+
+| Path | Content |
+|---|---|
+| `include/scan135/` | public headers |
+| `src/genesys/` | Genesys GL12x USB protocol (`Protocol`), register model (`RegisterSet`), scan geometry and planning |
+| `src/config/` | parser for the vendor model file (`RegistryIni`) and mode resolution (`DeviceConfig`) |
+| `src/image/` | line alignment, IR/visible toggle assembly, resampling, holder-code detection |
+| `src/usb/` | libusb transport (`LibusbTransport`); the only code touching the OS |
+| `tools/scan135ctl.cpp` | diagnostics CLI |
+| `tools/capture/` | Python 3 scripts (stdlib only) that decode USBPcap captures of the Windows driver |
+| `tests/` | GoogleTest/GMock unit tests (USB is mocked via `usb::Transport`) |
+| `packaging/udev/` | udev rule for non-root device access |
+
+Libraries: `scan135::core` (no dependencies, holds all testable logic) and
+`scan135::usb` (adds libusb).
+
+### Vendor files
+
+Nothing from the vendor software is in this repository. The scanner's model file
+`Scanapi_07b3_1436.ini` (register defaults, calibration settings) comes with the
+Windows driver package; point the tools and the optional integration test at your
+own copy.
+
+## Dependencies (Debian/Ubuntu)
+
+```sh
+sudo apt install cmake ninja-build pkg-config libusb-1.0-0-dev clang-tidy clang-format
+```
+
+GoogleTest/GMock are not taken from the system: CMake fetches
+`https://github.com/google/googletest.git` at configure time, pinned to the
+v1.18.0 commit hash (`tests/CMakeLists.txt`). The first configure needs network access.
+
+## Build & test
+
+```sh
+cmake --preset debug          # or: asan, tidy, release
+cmake --build --preset debug
+ctest --preset debug
+```
+
+Presets build with `-Werror`. The `asan` preset enables AddressSanitizer + UBSan;
+`tidy` runs clang-tidy (`.clang-tidy`, CppCoreGuidelines checks). Hardening
+flags (stack protector, `_FORTIFY_SOURCE=3`, `_GLIBCXX_ASSERTIONS`, full RELRO,
+CET) are on by default (`SCAN135_ENABLE_HARDENING`).
+
+The vendor model file `Scanapi_07b3_1436.ini` is used by an integration test if
+present (default location `Plustek/OpticFilm 135i/`, git-ignored; override with
+`-DSCAN135_VENDOR_INI=<path>`); otherwise that test is skipped.
+
+## Tool
+
+```sh
+./build/debug/tools/scan135ctl dump-config path/to/Scanapi_07b3_1436.ini Positive/Color/1200
+./build/debug/tools/scan135ctl probe
+./build/debug/tools/scan135ctl read-reg 0x101
+```
+
+Device access without root: install `packaging/udev/60-scan135.rules` to
+`/etc/udev/rules.d/` and replug the scanner. Local desktop users get access via
+`uaccess`; over SSH/headless, be a member of `plugdev`.
+
+## Roadmap
+
+1. ~~Decode the USB protocol and scan sequence from captures~~
+2. ~~Read-only access to the real scanner from Linux~~
+3. Device initialisation (power-on sequence: register defaults, AFE, GPIO) — first write access
+4. Holder insert/eject and button events (interrupt endpoint)
+5. Calibration (AFE offset/gain, shading) and a first 600 dpi scan
+6. All resolutions, IR, negative film, gray modes
+
+Open hardware questions are tracked at the end of [NOTES.md](NOTES.md#open-questions-need-hardware).
+
+## Design rules
+
+- C++17, CppCoreGuidelines; RAII for every resource (libusb context, handle,
+  claimed interface, descriptors).
+- Errors are exceptions derived from `scan135::Error` (`ProtocolError`,
+  `UsbError`, `ConfigError`); misuse throws `std::out_of_range` /
+  `std::invalid_argument` / `std::length_error`.
+- Input files are untrusted: size limits, strict parsing, no path traversal in
+  `#INCLUDE`, cycle and depth limits.
+- Inputs are validated before any USB traffic, so invalid requests never leave the
+  device half configured.
+- Every unit gets unit tests; hardware access goes through the abstract
+  `usb::Transport` so it can be mocked.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
+
+## Disclaimer
+
+This is an independent project, not affiliated with or endorsed by Plustek Inc.
+"Plustek" and "OpticFilm" are trademarks of Plustek Inc. and are used here only to
+name the hardware this library works with. Use at your own risk.

@@ -1,0 +1,332 @@
+# Plustek OpticFilm 135i — reverse-engineering notes
+
+Source analysed: `Plustek/OpticFilm 135i/` (Windows QuickScan Plus package, driver INF dated 2025-05-06,
+`Scanapi_x64.dll` version 1.4.27.0), statically analysed for interoperability; later confirmed and extended with
+USB captures of the Windows driver and with our own code on the real scanner.
+
+> The vendor software (`Plustek/`) and the USB captures (`open_questions/`) referred to below are **not part of
+> this repository**: the software is proprietary, and the captures are several GB and contain real scans.
+> The decoders in `tools/capture/` reproduce the logs from your own USBPcap captures.
+
+## Device identity
+- USB `07b3:1436`, internal module name **A81**, product "OpticFilm 135i".
+- Verified on hardware (`lsusb -v`, see `open_questions/i135_info.md`): strings "Plustek INC" /
+  "Film Scanner(A81)" / serial "1" (constant → two units can't be told apart by serial), **bcdDevice 0x0702**,
+  USB 2.0 High Speed, self powered (MaxPower 10 mA), 1 configuration, 1 interface (0, class 0xFF/0xFF/0xFF).
+- Endpoints: **0x81 bulk IN** (512 B), **0x02 bulk OUT** (512 B), **0x83 interrupt IN** (1 B, bInterval 8 =
+  16 ms; button events). Matches what `discover_endpoints()` expects.
+- HW resolution 7200 dpi (`HWDPI`, `UnitDPI`), motor 3600 dpi; CCD with staggered lines (`StaggeredLine=4`,
+  `LineSpace=-24`), horizontal mirror.
+- Supports IR channel (dust removal), "Toggle" modes (light/IR toggle scan), multi-exposure, 16-bit/channel.
+- Has SPI flash (`FlashRAM=1`, `FlashSize=64,8`) — calibration can be stored there
+  (`flash_addr_positive_scan=1,0x00000,0x10000`).
+
+## Software stack (Windows)
+```
+OpticFilm.exe (MFC UI) -> OFScanServ.dll -> Scanapi_x64.dll  (SCANAPI_GetFunctionTable)
+Scanapi_x64.dll: CScanApi -> CScan -> CPlustek{ CAsic(GL843Ex|GL846|GL125|GL126|GL128), CAfe(WM8199|AD9826|ES8140|HT82V36) } -> CUsb
+CUsb -> \\.\Usbscan%d (stock Microsoft usbscan.sys, no custom kernel driver) via DeviceIoControl/ReadFile/WriteFile
+```
+Everything is user-mode → fully reproducible with libusb.
+The DLL is an unoptimised build with many debug strings → easy to read in a disassembler.
+
+## ASIC: Genesys Logic GL12x family (GL124 descendant)
+Evidence: registers > 0xFF (0x101, 0x107, 0x108, 0x114, 0x115) and the 0x183 write bank are GL124-family only.
+Driver contains classes for GL125/GL126/GL128 (plus GL843Ex/GL846).
+**Resolved: the exact GL12x type does not matter to the driver.** `CPlustek` (ctor 0x180001cf0) holds one
+member object per ASIC (GL846 @+0x11488, GL125 @+0x114b0, GL126 @+0x114d8, GL128 @+0x11500); the vtables of
+CGL125/126/128/846 are identical except for the destructor (one shared method 0x18005924c) — all real logic is in
+`CAsic`, driven by the INI. The only device-dependent switch in the protocol code is **bcdDevice** (below).
+No INI key selects the ASIC. (Chip marking would still be nice-to-know, not needed.)
+AFE likely **Wolfson WM8199** (`@` key = AFE reg/val pairs; `AfeReadReg/AfeWriteReg` = ASIC regs used to tunnel AFE access).
+
+## USB wire protocol (decoded from CUsb)
+usbscan IOCTLs used: READ_REGISTERS 0x8000200C, WRITE_REGISTERS 0x80002010, GET_DEVICE_DESCRIPTOR 0x80002018,
+WAIT_ON_DEVICE_EVENT 0x80002008 (interrupt EP, buttons), CANCEL_IO 0x80002004.
+usbscan maps these to vendor control transfers: bmRequestType 0xC0/0x40, bRequest = 0x0C if length==1 else 0x04,
+wValue = uOffset, wIndex = uIndex.  Same constants as SANE `genesys` backend:
+
+| wValue | SANE name | Usage here |
+|---|---|---|
+| 0x83 | VALUE_SET_REGISTER | write reg 0x00-0xFF: payload = (reg,val) pairs, ≤32 pairs per transfer |
+| 0x183 | VALUE_SET_REGISTER\|0x100 | write reg 0x100-0x1FF (low byte in payload) |
+| 0x8E \| (reg&0x100) | VALUE_GET_REGISTER | read: wIndex = ((reg<<8)&0xFFFF)\|0x22, len 2, byte[1] must be 0x55, byte[0]=value |
+| 0x8A / 0x8B | GPIO_READ / GPIO_WRITE | aux regs by wIndex (0x03,0x05,0x06,0x07,0x09,0x0b,0x0c,0x0e,0x0f,0x10-0x12,0x26fe) — AHB/flash access |
+| 0x8C | VALUE_BUF_ENDACCESS | wIndex 0x0f/0x17/0x18 |
+| 0x8D | ? | single byte, wIndex 0 |
+| 0x82 | VALUE_BUFFER | 8-byte bulk header before bulk IN/OUT |
+
+~~Bulk header `{dir, 0x11, 0x82, 0, u32 len}`~~ — **wrong for the 135i** (that is the GL84x layout). Captured
+reality: see "Bulk / AHB access" in the capture section below.
+
+### bcdDevice-dependent behaviour (CUsb, 0x18016dd40..0x180176f4f)
+CUsb fetches {VID, PID, bcdDevice, LangId} via IOCTL 0x80002018 and stores bcdDevice at CUsb+0x8c. The code branches
+on thresholds 0x200, 0x300, 0x400, 0x600, 0x606 and on `== 0x602`. **0x0702 is ≥ every threshold and ≠ 0x602**, so
+the 135i always takes the newest path:
+- **Write acknowledge (bcd ≥ 0x200), every control-OUT** (`0x180176b30`): after the write, read 1 byte with
+  wValue 0x8E, wIndex **0x20** (up to 10 polls) until bit0 = 1; if never set, repeat the whole write (up to 10×).
+  Confirmed by the captures (one poll after every control OUT, never after an IN). Implemented in
+  `genesys::Protocol::acknowledged_write` (2026-11-28).
+- usbscan IO_BLOCK mapping confirmed: uOffset → wValue, uLength → wLength, uIndex → wIndex.
+- Register write `0x18016e6d0`: payload {reg&0xff, val}, wValue 0x83|(reg&0x100), wIndex 0 (main ASIC) —
+  alt. target #1 uses wValue 0x8B, wIndex 0x0A (slave chip, unused: INI has no `Slave`).
+- Register read `0x18016e240`: wValue 0x8E|(reg&0x100), wIndex (reg<<8)|0x22 (slave: |0x0A), 2 bytes, byte1 = 0x55.
+- **"0x8C write" helper `0x180177480`**: 1-byte control-OUT, wValue 0x8C, wIndex = target, data = value. Used with
+  target 0x10 and 0x13 (clock settings, below) and 0x0F. (Same as SANE's `write_0x8c(index, value)`.)
+- **Clock setup (bcd ≥ 0x600)** `0x18016dd40` (target 0x10) / `0x18016e040` (target 0x13), argument in MHz:
+  24→0x0A, 30→0x0B, 40→0x0C, 48→0x0D, **60→0x0E** (INI `AHBClock=60`), 80→0x0F. Two variants, chosen by caller:
+  `write_0x8c(target, code)`, or one 6-byte control-OUT wValue 0x8B, wIndex 0x0E,
+  data `{target, 0, 0, 0x02, code, code}`. (bcd 0x300..0x5FF used a different code table 0x84..0xD4.)
+- **AFE access (bcd ≥ 0x606)** uses the INI register triples instead of hard-coded 0x50/0x46/0x47:
+  read (`0x18016f230`): write ASIC reg `AfeReadReg[0]`=0x50 ← AFE address, read regs 0x107 (hi) and 0x108 (lo),
+  value = ((r107 & 1) << 7) | (r108 & 0x7F). Write (`0x18016f4a0`) uses `AfeWriteReg` = 0x51 (addr), 0x5D, 0x5E (data).
+
+## USB captures of the Windows driver (2026-11-27)
+Sources: `open_questions/recording00/scan_ir/` (600 dpi, 48-bit colour negative **with IR**) and `open_questions/recording00/scan_no_ir/`
+(7200 dpi, 48-bit colour positive, no IR); each has `scan_sequence.txt` (steps), the pcapng, and `decoded.log` /
+`decoded_collapsed.log` produced by `tools/capture/decode_usbpcap.py` + `collapse_loops.py`.
+Captured with USBPcap on Windows. **Packets are truncated at 65535 bytes** (snaplen), so the protocol is complete but
+large image/shading transfers are cut off → image layout can't be checked from these files.
+The IR session was recorded first (flash counter, below).
+
+Second batch (2026-11-28, **complete, untruncated data**): `open_questions/recording01/full_size_ir/` and
+`open_questions/recording01/full_size_no_ir/` (600 dpi, 48-bit colour **positive**, empty 6-frame strip holder, with/without IR),
+plus `open_questions/recording01/Buttons/` (every front-panel button). Image streams: `tools/capture/extract_bulk_in.py`, then
+concatenate from the `idx8` file on; view them with `tools/capture/render_raw.py`. Register names below follow SANE's GL124 naming, which fits
+all observations.
+
+### Low-level commands (all control transfers bRequest 0x0C if wLength == 1, else 0x04)
+| Command | Setup | Meaning |
+|---|---|---|
+| Write regs | OUT wValue 0x83 / 0x183, wIndex 0, (reg,val) pairs | as before; **every write is followed by one ack poll** |
+| Ack poll | IN wValue 0x8E, wIndex 0x20, len 1 | bit0 = 1 → done (was always ready on the first poll) |
+| Read reg | IN wValue 0x8E\|(reg&0x100), wIndex (reg<<8)\|0x22, len 2 | {value, 0x55} |
+| 0x8C write | OUT wValue 0x8C, wIndex 0x10 / 0x13, len 1 | clocks: **0x0D at init/idle, 0x0E right before every scan/calibration** |
+| Bulk header | OUT wValue 0x82, **wIndex 0 = read / 1 = write / 8 = first read of the final scan**, 8 bytes `{u32 AHB address LE, u32 length LE}` | then bulk data on EP 0x81 / 0x02 |
+| Bulk done | IN wValue 0x8E, wIndex 0x18, len 1 → 0x02 | after every bulk transfer |
+| End scan | OUT wValue 0x8D, wIndex 0, len 1, data 0x00 | once after the last image read |
+| Misc | IN wValue 0x8A wIndex 0x26FE → 00 (first command after enumeration); IN wValue 0x8E wIndex 0 → 00 (before clock setup) | unknown purpose |
+
+Windows sends **one** bulk header for the whole transfer (up to 7 962 624 bytes) and then reads it as several URBs.
+It does **not** chunk at 0xFC00 like SANE. `Protocol::bulk_read` / `ahb_write` now do the same: one header, data in
+`bulk_in`/`bulk_out` calls of ≤ 64 KiB (multiple of 512), zero padding, and the 0x8E/0x18 status read afterwards. Bulk IN returns exactly the announced
+length. **Bulk OUT is padded with extra bytes up to a multiple of 512**: header length 10 528 / 10 672 → 10 752 bytes
+sent.
+
+### Bulk / AHB memory map
+- `0x10000000` read (wIndex 0): image FIFO (calibration lines and scan data).
+- Motor slope tables (write, 512 bytes = 256 × u16 LE, decreasing step periods): `0x10000000 + n·0x4000`, n = 0..4.
+  Holder moves upload tables 3 and 4 (0x1000C000, 0x10010000); the scan uploads all 5. Same as SANE gl124.
+- Shading (write, 4 bytes per pixel `{u16 dark, u16 gain}` LE, gain 0x4000 = 1.0?): `0x10014000` (colour) and
+  `0x10034000` (IR pass, only in IR mode). 600 dpi: 10 672 B = 2668 px; 7200 dpi: 126 384 B = 31 596 px.
+  The first upload is dark only (gain 0x4000), the second has real gains.
+- No gamma table upload was seen (48-bit output).
+
+### SPI flash (via wValue 0x8A read / 0x8B write)
+- `8B idx 07 ← 01`, `8B idx 09 ← 00000000` (enable/setup), `8A idx 10` (3 B) → **c8 40 13 = JEDEC ID GigaDevice
+  GD25Q40, 512 KiB**.
+- Read: `8B idx 0B ← u32 address LE`, then `8A idx 0F` (64 B). Init reads 0x010000..0x01017F: first 8 bytes FF,
+  rest 00 (no stored calibration).
+- Write: `8B idx 0B ← address`, `8B idx 0F ← data`. After every scan the driver writes 2 bytes at **0x010168**, a
+  bit-clearing counter: f8ff → f0ff (IR scan) → e0ff (7200 dpi scan) → c0ff (after the two 2026-11-28 scans). It is
+  probably a scan/usage counter. Our driver
+  should leave it alone, or only ever clear bits — never erase the flash.
+
+### Status / GPIO registers
+- **0x101 = status** (SANE `sanei_genesys` bits): 0x80 PWRBIT, 0x40 BUFEMPTY, 0x20 FEEDFSH, 0x10 SCANFSH, 0x08 HOMESNR,
+  0x04 LAMPSTS, 0x02 FEBUSY, 0x01 MOTORENB. Before init 40, idle (after init) d0/d8, motor moving d9/d1/f1, scanning cd → ed → **ad (BUFEMPTY
+  cleared = data ready)**.
+- 0x102..0x105: buffer fill counter, read once BUFEMPTY clears (≈ SANE `read_valid_words` for GL124).
+- 0x100: bit0 = 1 while data is still pending after stop; polled until f0.
+- 0x31 = GPIO inputs: ff idle without holder, **f7 with holder inserted (bit3)**, b3 when eject is triggered.
+  0x32 = GPIO outputs (read-modify-write; values 03/05/07/8d/9d/bd/8f…; LED / loader control).
+- 0x03: 0x10 = LAMPPWR (0x30 lamp on, 0x20 lamp off for dark shading).
+- 0x0F ← 01 = start motor/scan; 0x01 bit0 = scan enable (02 ↔ 03 around each acquisition, 0x22/0x23 in IR mode).
+- 0xD0/0xD1/0xD2 and 0xE0..0xF8: written before every acquisition. E0..F7 = 12 pixel boundaries spaced 0xA8D
+  (0x00A8, 0x0B35/36, 0x15C3/C4 … 0x3FFB), probably CCD segment layout.
+
+### Interrupt endpoint 0x83 (1 byte) — buttons and holder
+One byte per event, sent on press (no release event). These match INI `ButtonID="8,32,64,4,68"`:
+| Byte | Source |
+|---|---|
+| `0x08` | film holder inserted (sensor) → the driver feeds the holder in (dir reg 0x09=00, steps 0x3D..0x3F = 0x001A22) |
+| `0x20` | **Positive** button |
+| `0x40` | **Negative** button |
+| `0x04` | **Custom** button |
+| `0x44` | **Eject** button → with a holder: reg 0x09 = 08 (reverse), move 0x000C12 steps, 0x09 = 00. Without a holder the driver does nothing |
+- **Power** button: no interrupt. The scanner turns off and on again, drops off the bus and re-enumerates as a new
+  USB device; the driver then runs the full init again. The library must therefore handle hot-unplug/replug.
+- The Windows driver does no register access in response to the three scan buttons; it only starts the app action.
+  Our library just needs to report them.
+
+### Observed sequence (identical in both sessions apart from resolution/IR)
+1. **Power-on/attach**: `8A idx 26FE`; read 0x101; write the INI default table `"0"` (4 transfers of ≤32 pairs,
+   but 0x04F=0x63 and 0x07E/0x07F=75 30 from the INI overrides); `8C 10/13 ← 0D`; 0x0B pulse 64→6C, 0x13=0F;
+   flash ID + calibration-area read; 0x03 pulse 10→00; AFE regs 0..7 ← INI `"@"` (f8 80 00…) via 0x51/0x5D/0x5E;
+   GPIO setup (0x31 fe/7e/fe, 0x32, 0x36=fc, 0x33=8e).
+2. **Idle**: every 5–15 s read 0x101 and 0x31. With a holder inserted, every ~190 ms: read 0x31, 0x100, 0x101; write
+   0x36=fc, 0x3A=00, 0x36=fc, 0x33=0e; read-modify-write 0x32.
+3. **Holder insert**: interrupt 0x08 → upload slope tables 3 + 4 → 0x02=18, 0x3D..3F = steps → 0x0F=01 → poll 0x101
+   (two moves: forward 0x1A22 = 6690 steps with reg 0x02 = 0x18, then **reverse** with 0x02 = 0x1C and a step limit of
+   0x011742 = 71 490. That is presumably "run back until the loader sensor"; see Scan planning).
+4. **Calibration** (each acquisition: write 0xD0..0xF8 + geometry regs, 0x0D=07, 0x01=03, 0x0F=01, poll 0x101,
+   read 0x102..0x105, bulk read, 0x01=02):
+   a. AFE offset: AFE 5..7 = 0x80 → read dark line; = 0xFF → read; compute 9-bit offsets (AFE 5..7, MSB in 0x5D).
+   b. AFE gain: AFE 2..4 = 0 → read one white line (6144 B / 62208 B); compute gains (e.g. 2B/1D/24, 28/1A/20).
+   c. Offset pass a. repeated with the new gains.
+   d. Shading: lamp off (0x03=20) → read dark lines → upload dark shading; lamp on → read white lines → upload final
+      shading (in IR mode both for colour and for IR at 0x34000).
+5. **Scan**: upload 5 slope tables; write the full scan register set (see `decoded.log`); 0x01=23 (IR) / 22,
+   0x0F=01; one bulk header (wIndex 8 for the first) per block of 515 088 B (600 dpi IR) / 497 664 B (7200 dpi);
+   at the end `8D ← 00`, lamp off, flash counter write, return to the idle GPIO state.
+6. **Eject**: interrupt 0x44 → reverse move → idle.
+
+### Image data format (600 dpi, verified on the untruncated captures)
+- **16-bit little-endian, pixel-interleaved R,G,B** (6 bytes/pixel), no line headers or padding. Rendering confirms it
+  (the planar interpretation gives garbage).
+- 600 dpi: **864 px/line = 5184 bytes** (= 36.6 mm, the full holder width including the black frame border).
+  LINCNT (regs 0x25..0x27, 24-bit BE) = 6005 → exactly 6005 lines = 31 129 920 bytes (≈ 254 mm, the whole 6-frame strip).
+  Transfer: first header wIndex 8, then wIndex 0, 523 584 B per block (= 101 lines), last block shorter.
+- **R, G and B are not realigned vertically**. Measured over 192 frame edges with sub-line interpolation: **R lags B by
+  4.00 lines and G lags B by 2.00 lines at 600 dpi**, in both scans, and in IR mode per exposure (counted in that
+  exposure's own lines). That is exactly INI `LineSpace=-24` (7200 dpi units) × 600/7200 = 2 lines per channel step.
+  Implemented as `image::channel_delays()` + `image::LineAligner`. **Scaling verified by the recording02 sweep**
+  (see below): R/G lag = 8/4 @1200, 12/6 @1800, 16/8 @2400, 24/12 @3600, 48/24 @7200 dpi, always in units of the
+  vertical resolution, also in both IR exposures.
+- **IR mode ("toggle")**: LINCNT doubles (0x305A = 12 378), and lines **alternate between two exposures** (12 300 lines
+  = 6150 pairs were transferred, each line 5184 B, blocks of 518 400 B = 100 lines). Inside the empty frames the odd
+  lines saturate (65535/65534/65535, like the non-IR scan); the even lines are flat ~61 100 in all three channels.
+  **Verified on a real slide scan (recording03): even stream lines (0, 2, …) = IR, odd = RGB.**
+  Calibration reads also double in IR mode (6144 vs 3072 B). Implemented as `image::ToggleAssembler`.
+- Geometry registers: see the resolution table in the recording02 section.
+
+## Recording02 (2026-11-29): resolution sweep, gray/24-bit, holders
+No `scan_sequence.txt` files this time; contents inferred from the traffic. Decoded logs are next to each capture
+(`*.decoded.log`, `*.decoded_collapsed.log`). Offsets: `tools/capture/measure_channel_offsets.py` (streams *.gz).
+
+### Resolution sweep (`res_sweep/ir/`, IR on, empty strip holder)
+| dpi | DPISET 0x2C | ENDPIXEL 0x85 | width px (bytes/line) | lines read / LINCNT | R−B / G−B lag | block |
+|---|---|---|---|---|---|---|
+| 600 | 200 | 0x1463 | 864 (5 184) | 12 300 / 12 378 | 4.0 / 2.0 | 518 400 |
+| 1200 | 400 | 0x1463 | 1 728 (10 368) | 24 350 / 24 382 | 8.0 / 4.0 | 518 400 |
+| 1800 | 600 | 0x1463 | 2 592 (15 552) | 36 320 / 36 386 | 12.1 / 6.0 | 497 664 |
+| 2400 | **1200** | 0x1463 | **5 184** (31 104) | 48 048 / 48 390 | 16.0 / 8.0 | 497 664 |
+| 3600 | 1200 | 0x1463 | 5 184 (31 104) | 72 336 / 72 398 | 23.9 / 12.0 | 497 664 |
+| 7200 | 1200 | **0x28A3** | 10 368 (62 208) | 144 032 / 144 426 | 48.2 / 24.1 | 497 664 |
+- STRPIXEL is always 0x23. The pixel span (ENDPIXEL−STRPIXEL = 5184) is in 3600 dpi units and is doubled at 7200 dpi,
+  where reg 0x1D=01 and 0x18=10 also switch on (both CCD rows, staggered). DPISET = dpi/3 up to 1800 dpi; above that
+  the CCD runs at full 3600 dpi (DPISET 1200).
+- **2400 dpi is delivered 3600 dpi wide** (5184 px) at 2400 dpi vertically. The Windows software scales it down
+  horizontally, and our driver has to do the same.
+- The driver stops reading before LINCNT is reached (the margin is 32–394 lines). It ends with `0x8D`. At 2400 dpi it had
+  already sent the next bulk header (497 664 B) and cancelled it with `0x8D` twice, without reading. So 0x8D also aborts
+  a pending read.
+- Other per-resolution registers: 0x28..0x2B (grows with dpi), 0xA4/A5 = 0xAA/AB (0x23, 0x0B, 6, 4, 3, 1), 0x3B/0x3C,
+  0x32 bit7 (cleared at 7200), and the 7200 dpi timing block 0x52–0x5B, 0x70–0x73, 0x16/0x18. The static ones are
+  **exactly the INI `Speed1` (7200) / `Speed2` sets** plus the section keys (e.g. `"3b"=00,01`), so they come from
+  `config::DeviceConfig`. Computed by the driver: LINCNT, DPISET, ENDPIXEL, 0x28..0x2B, 0xA4..0xAB.
+- Flash counter at 0x010168 has moved on to the second byte (00 f8), so it is a 16-bit bit-clearing counter.
+
+### Gray 8/16-bit and "24-bit colour" (600 dpi)
+- **8-bit gray and 16-bit gray produce exactly the same registers and data as 48-bit colour** (6005 lines × 5184 B
+  RGB16). The scanner always delivers 48-bit RGB, and gray conversion and bit-depth reduction happen in software.
+- The "24-bit colour" capture ran in **IR toggle mode** (LINCNT 12 378, 0x19=08, same data size as the IR scans);
+  IR was probably still enabled in the application.
+
+### Film strip holder vs. slide (dia) holder insert/eject
+- Identical traffic: same interrupts (0x08 insert, 0x44 eject), same feed (0x1A22 forward + reverse up to 0x011742 steps), same eject
+  (0x0C12 reverse), same register values (0x31 = f7 with a holder, 0x32, 0x100, 0x101). **No electrical holder-type
+  detection.**
+- The holder type is read **optically**: the strip holder's head has a row of 4 rectangular windows (visible in the scan
+  top, about 3.4 × 5.9 mm at 600 dpi). `FilmSetting.ini` has `[ILEX_Film_GetType] HoleWid = 4.2, HoleCenter = 8.47`
+  (mm), so the application classifies the holder from that hole pattern in a (pre)scan. Decoding it needs a scan of the
+  slide holder.
+
+## Recording03 (2026-11-29): real IR scan, negative, holders with tape
+Files: `600dpi_read_scan_with_ir` (4 real slides, slide holder, IR on), `600dpi_48bit_negative` (empty slide holder,
+negative, no IR), `film_holder_taped` / `dia_holder_taped` (only the picture windows covered with tape, confirmed by the user; code holes untouched). No description
+files; contents inferred.
+- **IR exposure order**: stream lines 0, 2, 4, … are the IR exposure (flat frames with dust specks only) and 1, 3, 5, …
+  the RGB exposure (the actual pictures). The three channels of the IR exposure carry the same signal with equal noise
+  (sd ≈ 730 at 54 000), so `ToggleAssembler` uses their mean as IR. Within a pair the RGB exposure lies about 0.45 lines
+  (of pair pitch) before the IR one; this is not corrected.
+- **Negative mode** changes only the window: ENDPIXEL 0x14AB instead of 0x1463 (span 5256 instead of 5184 sensor px,
+  so 876 instead of 864 px at 600 dpi, 5256 B/line), plus the dependent 0x2A. AFE gains and offsets come out of
+  calibration about the same. Inversion and orange-mask removal happen in software. → `genesys::scan_geometry(dpi,
+  FilmMode::Negative)`.
+- **Holder code** (head of the holder, transmitted light), measured at 600 dpi from the left edge of the line and the
+  holder's top edge: holes 3.5 × 6.1 mm, 3.0–9.1 mm below the edge, centres at 4.6 + 7.0·i mm. **Strip holder 1111,
+  slide holder 1000** (only the leftmost hole open). The holder's top edge is ~4.2 mm into a scan from the home
+  position. → `image::read_holder_code()` / `classify_holder()`, validated on all four recording03 scans (the
+  negative scan was made with the empty slide holder). `FilmSetting.ini`'s HoleWid 4.2 / HoleCenter 8.47 don't match
+  these measurements; they are probably in another reference frame.
+- Register 0x5E differs between runs only because it holds the last AFE data byte written.
+
+### Library state after recording03
+- `genesys::scan_geometry()` — DPISET, STRPIXEL, ENDPIXEL, 0x1D and line widths for 600 … 7200 dpi,
+  positive and negative.
+- `image::LineAligner` / `channel_delays()` — colour-line realignment (verified 600–7200 dpi).
+- `image::ToggleAssembler` — IR scans into aligned R,G,B,IR lines.
+- `image::downscale_line()` — area-averaging horizontal downscale (2400 dpi: 5184 → 3456 px).
+- `image::read_holder_code()` / `classify_holder()` — optical holder detection.
+- Not yet: scan planning (LINCNT, 0x28..0x2B, 0xA4..0xAB, motor tables), calibration, the scan state machine.
+
+## Scan planning (derived 2026-11-29 from all recordings) → `genesys::plan_scan()`
+Final-scan registers that the Windows driver computes, next to the static ones from the INI. Each rule below matches
+**every** captured final scan: 600 dpi with and without IR, negative, the 1200–7200 dpi IR sweep and 7200 dpi without
+IR. `tests/test_scan_plan.cpp` checks every case.
+- **Motor scan speed**: slope tables 0–2 (AHB 0x10000000 + n·0x4000, 256 × u16) = max(ramp[i], P), with the fixed
+  captured acceleration ramp (54484, 16345, 11122, … 1170) and the plateau
+  **P = ⌊T × exposures × dpi / 3600⌋, T = 7000 (14000 at 7200 dpi)**, which gives 1166, 2333, 4666, 7000, 9333, 14000,
+  28000 and 56000. The fast moves (tables 3/4) always use a second captured ramp ending at 751.
+- **0xA4/0xA5 = 0xAA/0xAB** = number of slope-table entries up to and including the first plateau entry (117, 35, 11,
+  6, 4, 3, 2, 1).
+- **0x28..0x2A = 10807 + 44·(no IR) + transferred_px / k**, k = 4 for ≤1800 dpi (binned) and 2 for ≥2400 dpi. The
+  negative window's extra 12 px at 600 dpi add 3, as predicted.
+- **0x2B**: no formula found. It is deterministic per mode (600: 0x10 no IR / 0x0A IR; 1200 IR 0x0D; 1800 IR 0x10;
+  2400/3600 IR 0x1B; 7200: 0x2E / 0x26) and only changes between calibration steps, which may hint at a buffer/timing
+  meaning. **Not captured without IR at 1200–3600 dpi** → `plan_scan()` refuses those combinations for now.
+- **0xD0..0xF8**: independent of resolution, one of two fixed sets. No IR: D0/D1/D2 = 0A/0A/0A, six segments of 2712
+  from 104 to 16381. IR: D0/D1 = 0A/1A (no D2), segments of 2701 from 168 to 16379. F8 = 05.
+- **LINCNT** (0x25..0x27): Windows programs 10·dpi + margin per exposure (×2 for IR) and stops early with 0x8D.
+  `plan_scan()` instead programs exactly exposures × (lines + colour delay) and reads all of it; lines ≤ 10·dpi
+  (`AreaPage`). Untested on hardware.
+- **FEEDL** (0x3D..0x3F) = 1: the scan starts wherever the holder is after insertion. There is no positioning move.
+  Sequence regs: 0x02 = 0x30 for the scan (SANE GL124 names: AGOHOME|MTRPWR), 0x18 forward fast feed, 0x1C reverse;
+  0x01 = 0x23 for the scan (IR) / 0x03 for calibration reads (SCAN bit + shading-area bit; 0x20 probably enables
+  shading correction).
+- From the INI (DeviceConfig): timing sets Speed1/Speed2, toggle flags 0x0C/0x19/0x32.20/0x03.10, `3b`, 0x18.
+
+## Per-model config: `Scanapi_07b3_1436.ini` (gold mine — reuse at runtime)
+- `"0"=hex:` default ASIC register table (reg,val pairs); `"114"`,`"115"` etc. = individual regs;
+  `"3b"=hex:00,01` = multi-byte reg (big-endian from that address); `"32.20"=hex:20` = reg 0x32, mask 0x20.
+- `"@"` = AFE register (addr,val) pairs.
+- Sections per source/mode/dpi: `Positive|Negative|*IR|*Toggle` / `Color|Gray` / `300|600|1200|3600|7200`,
+  with `#INCLUDE` of `Speed1` (7200 dpi) or `Speed2` (others) timing sets.
+- Calibration defaults (`LINEGAIN`, `PIXELGAIN`, `LINEDARK`, `PIXELDARK`, `AREASHADING`), motor `Curve="30,2500,180"`,
+  `HomeCarriageStep`, `LoaderHomeSensorReg=0x32,0x02`, `IRMASK=0x32,0x20,0x20`, `ShutterReg=0x15,0x10`,
+  `LedPowerID`, `ButtonID/ButtonIDMask` (5 buttons), `StandbyReg=0x31,0x80`.
+
+## App-level geometry: `FilmSetting.ini`
+Film holder frame layout in mm (4-frame mounted slide holder = Type0, 6-frame strip = Type2..4).
+
+## Open questions (need hardware)
+1. ~~Exact ASIC and USB endpoint layout~~ → **answered** (endpoints/bcdDevice above; ASIC type irrelevant).
+2. ~~Full init / calibration / scan sequence~~ → **largely answered** by the captures (section above). Init uses the
+   `write_0x8c` clock variant. Image format, buttons and colour-line offset at 600 dpi: answered.
+
+Still open — to record or check (USBPcap with full snaplen, **plus a `scan_sequence.txt` per recording**):
+- ~~**A. First hardware run of our code**~~ → **done 2026-11-29** (Linux, via udev `GROUP="plugdev"`; `uaccess` gives
+  no ACL to remote/seatless sessions). `probe`: bulk in 0x81, bulk out 0x02, interrupt in 0x83. `read-reg 0x101` =
+  **0x40** (BUFEMPTY only), `read-reg 0x31` = 0xff (no holder). 0x40 is right: it is what the Windows driver reads
+  first after attach in all five recordings (`RREG 101 -> 40`); d0 only appears after the init sequence. So the
+  register-read path (request, wValue/wIndex encoding, 0x55 ack) works on real hardware.
+- Not possible / not needed: 300 dpi (the scanner INI has a section for it, but the application offers only
+  600/1200/1800/2400/3600/7200: `OpticFilm.ini` `SupportWhichDPI=2016` = bits 5..10, assuming a 75/100/150/200/300/…
+  list), preview (the application has none; every recording contains exactly one scan, so the
+  holder must be detected from the final scan itself) and single-frame scans (the application always scans the whole
+  holder). Partial scans will be planned by us from the holder top edge + `FilmSetting.ini` frame positions.
+- Done: IR order, negative mode, holder codes (confirmed by the user: tape covered only the picture windows, so
+  slide holder = 1 code hole, strip holder = 4), colour offsets at all resolutions, gray modes, insert/eject.
+- **B. Register 0x2B without IR**: one positive scan **without IR** at each of 1200, 1800 and 2400 dpi (3600 is
+  likely the same as 2400). Fills the remaining 0x2B values and checks the "+44 without IR" rule for 0x28..0x2A.

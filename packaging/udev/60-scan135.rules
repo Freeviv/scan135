@@ -1,0 +1,7 @@
+# Grants access to the Plustek OpticFilm 135i, so the library does not need root.
+#  - TAG+="uaccess": the user logged in locally on a seat (desktop session).
+#  - GROUP="plugdev": members of plugdev, also over SSH / headless (uaccess does
+#    nothing for sessions without a seat).
+# Install (as root) to /etc/udev/rules.d/ and run
+#   udevadm control --reload && udevadm trigger --action=add --attr-match=idVendor=07b3
+SUBSYSTEM=="usb", ATTRS{idVendor}=="07b3", ATTRS{idProduct}=="1436", MODE="0660", GROUP="plugdev", TAG+="uaccess"
