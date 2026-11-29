@@ -16,7 +16,9 @@ add_library(scan135_core
     image/line_aligner.cpp
     device/power_on.cpp
     device/holder.cpp
-    device/events.cpp)
+    device/events.cpp
+    device/calibration_math.cpp
+    device/calibration.cpp)
 add_library(scan135::core ALIAS scan135_core)
 
 target_include_directories(scan135_core PUBLIC

@@ -5,6 +5,7 @@
 #include "scan135/usb/transport.hpp"
 #include "scan135/util/text.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <deque>
 #include <map>
@@ -84,11 +85,28 @@ public:
         log.push_back("BULK OUT len=" + std::to_string(data.size()));
         bulk_data.push_back(data);
     }
-    usb::Bytes bulk_in(std::size_t /*length*/) override
+    /// Serves bulk_responses one after the other as a byte stream (a response
+    /// may span several bulk_in() calls); logs one line per call.
+    usb::Bytes bulk_in(std::size_t length) override
     {
-        log.emplace_back("BULK IN");
-        return {};
+        log.push_back("BULK IN len=" + std::to_string(length));
+        if (bulk_responses.empty()) {
+            return {};
+        }
+        usb::Bytes& current = bulk_responses.front();
+        const std::size_t n = std::min(length, current.size() - bulk_offset);
+        usb::Bytes out(current.begin() + static_cast<std::ptrdiff_t>(bulk_offset),
+                       current.begin() + static_cast<std::ptrdiff_t>(bulk_offset + n));
+        bulk_offset += n;
+        if (bulk_offset == current.size()) {
+            bulk_responses.pop_front();
+            bulk_offset = 0;
+        }
+        return out;
     }
+
+    std::deque<usb::Bytes> bulk_responses;
+    std::size_t bulk_offset{0};
     /// Each interrupt_in() call takes the next entry; an empty entry or an
     /// empty queue is a timeout. The requested timeouts are recorded.
     usb::Bytes interrupt_in(std::size_t /*length*/, std::chrono::milliseconds timeout) override

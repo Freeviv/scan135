@@ -8,8 +8,8 @@ and Windows (with WinUSB) are possible. Reverse-engineering notes: [NOTES.md](NO
 > scanner's model file, scan planning (registers per resolution/mode/holder) and
 > the image post-processing are decoded and unit tested against USB captures of
 > the Windows driver. On the real scanner, register access and the power-on
-> initialisation and holder handling work (`scan135ctl init` / `load` / `eject`).
-> Calibration and the scan itself come next; see [Roadmap](#roadmap).
+> initialisation, holder handling and calibration work (`scan135ctl init` / `load` /
+> `eject` / `calibrate`). The scan itself comes next; see [Roadmap](#roadmap).
 
 ## Layout
 
@@ -19,7 +19,7 @@ and Windows (with WinUSB) are possible. Reverse-engineering notes: [NOTES.md](NO
 | `src/genesys/` | Genesys GL12x USB protocol (`Protocol`), register model (`RegisterSet`), scan geometry and planning |
 | `src/config/` | parser for the vendor model file (`RegistryIni`) and mode resolution (`DeviceConfig`) |
 | `src/image/` | line alignment, IR/visible toggle assembly, resampling, holder-code detection |
-| `src/device/` | device-level sequences on top of the protocol (power-on, holder feed/eject, events) |
+| `src/device/` | device-level sequences on top of the protocol (power-on, holder feed/eject, events, calibration) |
 | `src/usb/` | libusb transport (`LibusbTransport`); the only code touching the OS |
 | `tools/scan135ctl.cpp` | diagnostics CLI |
 | `tools/capture/` | Python 3 scripts (stdlib only) that decode USBPcap captures of the Windows driver |
@@ -63,6 +63,12 @@ The vendor model file `Scanapi_07b3_1436.ini` is used by an integration test if
 present (default location `Plustek/OpticFilm 135i/`, git-ignored; override with
 `-DSCAN135_VENDOR_INI=<path>`); otherwise that test is skipped.
 
+The calibration test `CalibrationTest.RecordedReadsGiveRecordedValues` replays the Windows driver's
+calibration reads if `SCAN135_CALIBRATION_READS` points to them (files from
+`tools/capture/extract_bulk_in.py` of a 600 dpi capture without IR, plus the driver's last
+upload to 0x10014000 as `shading_final.bin`, e.g. the bulk-OUT files of
+`decode_usbpcap.py --bulkdump` joined); otherwise it is skipped.
+
 ## Tool
 
 ```sh
@@ -72,6 +78,7 @@ present (default location `Plustek/OpticFilm 135i/`, git-ignored; override with
 ./build/debug/tools/scan135ctl init path/to/Scanapi_07b3_1436.ini   # writes registers; no motor or flash access
 ./build/debug/tools/scan135ctl load    # wait until a holder is pushed in, then pull it in (motor)
 ./build/debug/tools/scan135ctl watch   # print button/holder events and sensor changes (read-only)
+./build/debug/tools/scan135ctl calibrate path/to/Scanapi_07b3_1436.ini   # lamp on ~3 s, no motor
 ./build/debug/tools/scan135ctl eject   # push it out again (motor)
 ```
 
@@ -85,7 +92,7 @@ Device access without root: install `packaging/udev/60-scan135.rules` to
 2. ~~Read-only access to the real scanner from Linux~~
 3. ~~Device initialisation (power-on sequence: register defaults, AFE, GPIO)~~ (`scan135ctl init`)
 4. ~~Holder load/eject and button events~~ (`scan135ctl load` / `eject` / `watch`)
-5. Calibration (AFE offset/gain, shading) and a first 600 dpi scan
+5. ~~Calibration (AFE offset/gain, shading)~~ (`scan135ctl calibrate`, 600 dpi colour); a first 600 dpi scan
 6. All resolutions, IR, negative film, gray modes
 
 Open hardware questions are tracked at the end of [NOTES.md](NOTES.md#open-questions-need-hardware).

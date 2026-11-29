@@ -9,11 +9,13 @@
 //   scan135ctl feed                        feed now (motor); only grips a holder that is being
 //                                          pushed in, so normally use load
 //   scan135ctl watch [seconds]             print events and holder sensor changes (read-only)
+//   scan135ctl calibrate <ini>             calibrate for 600 dpi colour (lamp on ~3 s, no motor)
 //   scan135ctl eject                       push the film holder out (moves the motor)
 //
-// init, load, feed and eject change the device state; everything else only reads.
+// init, load, feed, eject and calibrate change the device state; everything else only reads.
 
 #include "scan135/config/device_config.hpp"
+#include "scan135/device/calibration.hpp"
 #include "scan135/device/events.hpp"
 #include "scan135/device/holder.hpp"
 #include "scan135/device/power_on.hpp"
@@ -24,6 +26,9 @@
 #include "scan135/util/text.hpp"
 
 #include <chrono>
+#include <iomanip>
+#include <sstream>
+#include <array>
 #include <cstdint>
 #include <exception>
 #include <iostream>
@@ -50,6 +55,7 @@ void print_usage()
                  "  scan135ctl load [seconds, default 60]\n"
                  "  scan135ctl feed\n"
                  "  scan135ctl watch [seconds, default 60]\n"
+                 "  scan135ctl calibrate <model.ini>\n"
                  "  scan135ctl eject\n";
 }
 
@@ -246,6 +252,55 @@ int cmd_watch(std::string_view seconds_text)
     return kExitOk;
 }
 
+std::string triple(const scan135::device::calib::ChannelValues& v, int precision = 0)
+{
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(precision) << v[0] << " / " << v[1] << " / " << v[2];
+    return out.str();
+}
+
+template <typename T>
+std::string triple(const std::array<T, 3>& v)
+{
+    return std::to_string(+v[0]) + " / " + std::to_string(+v[1]) + " / " + std::to_string(+v[2]);
+}
+
+int cmd_calibrate(const std::string& ini_path)
+{
+    using namespace scan135::config;
+    namespace dev = scan135::device;
+    const DeviceConfig config(RegistryIni::load(ini_path), scan135::kPlustekVendorId,
+                              scan135::kOpticFilm135iProductId);
+    const Settings mode = config.resolve("Positive/Color/600");
+    const auto constants = dev::calibration_constants(mode);
+    const auto setup = dev::calibration_setup_registers(mode);
+
+    const auto transport =
+        scan135::usb::LibusbTransport::open(scan135::kPlustekVendorId, scan135::kOpticFilm135iProductId);
+    scan135::genesys::Protocol protocol(*transport);
+    std::cout << "calibrating (600 dpi colour, lamp on for a few seconds)" << '\n' << std::flush;
+    const auto r = dev::calibrate(protocol, setup, constants, dev::default_motion_timing());
+
+    const auto percent = [](const dev::calib::ChannelValues& v) {
+        return dev::calib::ChannelValues{v[0] * 100, v[1] * 100, v[2] * 100};
+    };
+    std::cout << "AFE (R / G / B)\n"
+              << "  black offsets, gain 0:  " << triple(r.first_zero_offsets) << '\n'
+              << "  white level at gain 0:  " << triple(r.gain_levels) << " (p95)\n"
+              << "  gain codes:             " << triple(r.gain_codes) << '\n'
+              << "  black offsets:          " << triple(r.zero_offsets) << "   (step " << triple(r.offset_slopes, 1)
+              << ")\n"
+              << "  dark / scan offsets:    " << triple(r.dark_offsets) << "  |  " << triple(r.scan_offsets) << '\n'
+              << "shading (" << r.shading.size() / 3 << " pixels)\n"
+              << "  dark read, lamp off:    " << triple(r.dark.mean) << "   (spread " << triple(percent(r.dark.deviation), 1)
+              << " %)\n"
+              << "  white read:             " << triple(r.white.mean) << "   (spread "
+              << triple(percent(r.white.deviation), 1) << " %)\n"
+              << "  check with shading:     " << triple(r.verification.mean) << "   (spread "
+              << triple(percent(r.verification.deviation), 1) << " %)\n";
+    return kExitOk;
+}
+
 int run(const std::vector<std::string>& args)
 {
     if (args.empty()) {
@@ -264,6 +319,9 @@ int run(const std::vector<std::string>& args)
     }
     if (command == "load" && (args.size() == 1 || args.size() == 2)) {
         return cmd_load(args.size() == 2 ? std::string_view(args[1]) : std::string_view("60"));
+    }
+    if (command == "calibrate" && args.size() == 2) {
+        return cmd_calibrate(args[1]);
     }
     if (command == "watch" && (args.size() == 1 || args.size() == 2)) {
         return cmd_watch(args.size() == 2 ? std::string_view(args[1]) : std::string_view("60"));

@@ -35,7 +35,7 @@ TEST(WaitForEvent, ReturnsFirstEvent)
     scanner.interrupts = {{}, {0x20}};
     const auto event = wait_for_event(scanner, 10s);
     ASSERT_TRUE(event.has_value());
-    EXPECT_EQ(event->kind, Event::PositiveButton);
+    EXPECT_EQ(event.value_or(DeviceEvent{}).kind, Event::PositiveButton);
     EXPECT_EQ(scanner.interrupt_timeouts.size(), 2U);
 }
 

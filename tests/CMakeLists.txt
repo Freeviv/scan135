@@ -26,7 +26,9 @@ add_executable(scan135_tests
     test_text.cpp
     test_power_on.cpp
     test_holder.cpp
-    test_events.cpp)
+    test_events.cpp
+    test_calibration_math.cpp
+    test_calibration.cpp)
 
 target_link_libraries(scan135_tests PRIVATE
     scan135::core

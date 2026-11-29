@@ -169,7 +169,7 @@ One byte per event, sent on press (no release event). These match INI `ButtonID=
 3. **Holder insert**: interrupt 0x08 → upload slope tables 3 + 4 → 0x02=18, 0x3D..3F = steps → 0x0F=01 → poll 0x101
    (two moves: forward 0x1A22 = 6690 steps with reg 0x02 = 0x18, then **reverse** with 0x02 = 0x1C and a step limit of
    0x011742 = 71 490. That is presumably "run back until the loader sensor"; see Scan planning).
-4. **Calibration** (each acquisition: write 0xD0..0xF8 + geometry regs, 0x0D=07, 0x01=03, 0x0F=01, poll 0x101,
+4. **Calibration** (details and formulas: section "Calibration" below; each acquisition: write 0xD0..0xF8 + geometry regs, 0x0D=07, 0x01=03, 0x0F=01, poll 0x101,
    read 0x102..0x105, bulk read, 0x01=02):
    a. AFE offset: AFE 5..7 = 0x80 → read dark line; = 0xFF → read; compute 9-bit offsets (AFE 5..7, MSB in 0x5D).
    b. AFE gain: AFE 2..4 = 0 → read one white line (6144 B / 62208 B); compute gains (e.g. 2B/1D/24, 28/1A/20).
@@ -308,6 +308,39 @@ IR. `tests/test_scan_plan.cpp` checks every case.
   0x01 = 0x23 for the scan (IR) / 0x03 for calibration reads (SCAN bit + shading-area bit; 0x20 probably enables
   shading correction).
 - From the INI (DeviceConfig): timing sets Speed1/Speed2, toggle flags 0x0C/0x19/0x32.20/0x03.10, `3b`, 0x18.
+
+## Calibration (derived 2026-11-29) → `device::calibrate()`, `device::calib::*`
+Derived from recording01 (600 dpi with and without IR) and verified two ways: fed with the recorded reads, our code
+gives the driver's AFE gains exactly, its offsets within ±1 and a **byte-identical shading table**
+(`SCAN135_CALIBRATION_READS` test); on the real scanner it gives nearly the same values as the recorded session.
+- **Reads**: offset probes 1 line × 512 px, gain read 1 line × 5184 px, shading reads 128 lines × 864 px. In IR mode
+  every read holds two lines per line (IR, then visible); the driver uses the visible one. Each read: segment regs
+  0xD0..0xF8 (only before the first of a group), the read's block (recorded per mode), AFE values, 0x0D = 07,
+  0x01 = 03 (0x23 with shading), 0x0F = 01, poll 0x101 until BUFEMPTY (0x40) clears, bulk read, 0x01 = 02/22, poll 0x100
+  bit 0 clear. 0x102..0x105 (word count) can be skipped.
+- **AFE offsets** (registers 5..7): **9-bit sign-magnitude**, bit 8 = negative (in 0x5D). Probe at +128 and +255 with
+  gain 0, take the mean of the optical black pixels 5..17 (`OPTICALBLACK = 5,17`), solve linearly for black = 0:
+  `ceil(128 − black₁₂₈ / slope + 0.1)` (11 of 12 recorded values exact, one off by 2).
+- **AFE gains** (registers 2..4, 0..63): read at gain 0 with the black offsets; `code = floor(75 − 75 · p95 / LINEGAIN)`,
+  p95 = 95th percentile of the lit pixels (> 10000), `LINEGAIN = 0xD600`. The AFE gain law is ≈ 75 / (75 − code).
+  All 6 recorded codes exact. Then the offset probes are repeated with the new gains (slope ~30–44 per step).
+- **Pedestals**: from the second black offset v₀ and its slope, `v₀ + floor(target / slope)` with target
+  `LINEDARK = 0x300` for the dark read and **≈1250** (not in the model file; 1248.4..1248.8 fits all but one) for
+  the white read and the scan.
+- **Dark shading**: lamp off (0x03 = 0x20, ~300 ms), 128 lines; per pixel and channel `floor(sum of the middle 96 /
+  96)` (`PIXELDARKFILTER = 128,16,16`). Uploaded first with gain 0x4000.
+- **White shading**: lamp on (0x03 = 0x30), 128 lines **with the dark table active** (0x01 = 0x23), so the values are
+  already dark-corrected; `gain = min(0xFFFF, floor(PIXELGAIN · 0x4000 / trimmed mean))`, `PIXELGAIN = 0x14000,
+  0x14800, 0x15600` (R, G, B). Exact for all 2574 lit entries. White therefore comes out at PIXELGAIN (> 65535):
+  open light clips on purpose, film fits below.
+- **Shading table layout** (AHB 0x10014000): pixel-interleaved R,G,B entries `{u16 dark, u16 gain}`, **126 entries
+  (42 px) per 512-byte block, then 8 unused bytes**; 864 px → 2592 entries → 10 528 bytes (no padding after the last).
+- **Setup**: lamp on, 0x8C wIndex 0x10/0x13 = 0x0E, the mode's registers from the model file with 0x0B = 0x8C,
+  0x7E/0x7F = 0x36/0xB0, 0x8A..0x8F = 0, AFE 0/1 from `"@"`, 0x32 bit 1 cleared. In this configuration 0x101 bit 3 no
+  longer reports the slot entrance; `calibrate()` restores 0x32/0x33/0x36/0x3A afterwards.
+- **Hardware (2026-11-29, no holder)**: gains 41/27/34, offsets −19/−17/−21, pedestals −1/8/1 and 10/24/14, dark
+  522/600/565, white 51 915/51 992/52 046 with 4–5 % spread; a check read with half the shading gains gives
+  40 904/41 913/43 774 (expected PIXELGAIN/2 = 40 960/41 984/43 776) with **0.1 % spread**. Lamp on ≈ 2.8 s.
 
 ## Per-model config: `Scanapi_07b3_1436.ini` (gold mine — reuse at runtime)
 - `"0"=hex:` default ASIC register table (reg,val pairs); `"114"`,`"115"` etc. = individual regs;
