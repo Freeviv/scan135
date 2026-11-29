@@ -28,6 +28,10 @@ inline constexpr std::uint16_t kRegDataPending = 0x100;
 inline constexpr std::uint8_t kMotorPower = 0x10;
 inline constexpr std::uint8_t kStatusMotorEnabled = 0x01; ///< 0x101 MOTORENB
 inline constexpr std::uint8_t kStatusFeedFinished = 0x20; ///< 0x101 FEEDFSH
+/// 0x101 bit 3 (SANE: HOMESNR; INI LoaderSensorReg = 0x101,0x08): a holder is at
+/// the slot entrance. Set while it is pushed in (the insertion event fires on it),
+/// after the feed (holder head at the sensor) and after an eject until it is pulled out.
+inline constexpr std::uint8_t kStatusLoaderSensor = 0x08;
 
 /// Waiting during motor moves. `sleep` is called between status polls and
 /// for the settle delay; tests pass a fake.
@@ -42,8 +46,12 @@ struct MotionTiming {
 /// MotionTiming that really sleeps (std::this_thread::sleep_for).
 [[nodiscard]] MotionTiming default_motion_timing();
 
-/// True if a film holder is in the slot (GPIO 0x31 bit 3 clear).
+/// True if a film holder is fully inside (GPIO 0x31 bit 3 clear). While a holder
+/// is only pushed into the slot entrance this is still false; see kStatusLoaderSensor.
 [[nodiscard]] bool holder_present(genesys::Protocol& protocol);
+
+/// True if the loader sensor (0x101 bit 3) sees a holder at the slot entrance.
+[[nodiscard]] bool holder_at_entrance(genesys::Protocol& protocol);
 
 /// Result of a holder move.
 struct HolderReport {
@@ -54,14 +62,20 @@ struct HolderReport {
 /// home sensor stops the motor, so the holder head sits at the scan start.
 /// Leaves the GPIOs as the Windows driver does with a holder inside.
 ///
-/// Throws ProtocolError if the scanner is not initialised, no holder is in
-/// the slot, the motor is already running, or a move does not start or end
-/// in time (the motor is then switched off).
+/// Call it right after the insertion event (wait_for_holder_insertion()), while
+/// the user still pushes the holder: the rollers only catch it then. It waits
+/// MotionTiming::settle_delay first, as the Windows driver does.
+///
+/// Throws ProtocolError if the scanner is not initialised, the loader sensor
+/// sees no holder (before or after the settle delay), the motor is already
+/// running, or a move does not start or end in time (the motor is then
+/// switched off).
 HolderReport feed_holder(genesys::Protocol& protocol, const MotionTiming& timing);
 
 /// Pushes the holder out: 3090 steps with register 0x09 = 0x08 during the move
 /// (probably the direction; 0x02 is the same as for the forward feed). Same
-/// errors as feed_holder().
+/// errors as feed_holder(), except that it needs a holder fully inside
+/// (holder_present()).
 HolderReport eject_holder(genesys::Protocol& protocol, const MotionTiming& timing);
 
 } // namespace scan135::device

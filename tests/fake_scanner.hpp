@@ -5,6 +5,7 @@
 #include "scan135/usb/transport.hpp"
 #include "scan135/util/text.hpp"
 
+#include <chrono>
 #include <deque>
 #include <map>
 #include <stdexcept>
@@ -22,6 +23,8 @@ public:
     std::map<std::uint16_t, std::deque<std::uint8_t>> reads;
     std::vector<std::string> log;
     std::vector<usb::Bytes> bulk_data;
+    std::deque<usb::Bytes> interrupts;
+    std::vector<std::chrono::milliseconds> interrupt_timeouts;
 
     void control_out(const usb::ControlSetup& setup, const usb::Bytes& data) override
     {
@@ -86,7 +89,18 @@ public:
         log.emplace_back("BULK IN");
         return {};
     }
-    usb::Bytes interrupt_in(std::size_t /*length*/, std::chrono::milliseconds /*timeout*/) override { return {}; }
+    /// Each interrupt_in() call takes the next entry; an empty entry or an
+    /// empty queue is a timeout. The requested timeouts are recorded.
+    usb::Bytes interrupt_in(std::size_t /*length*/, std::chrono::milliseconds timeout) override
+    {
+        interrupt_timeouts.push_back(timeout);
+        if (interrupts.empty()) {
+            return {};
+        }
+        usb::Bytes next = interrupts.front();
+        interrupts.pop_front();
+        return next;
+    }
 };
 
 } // namespace scan135::test

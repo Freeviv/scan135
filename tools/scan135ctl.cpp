@@ -5,12 +5,16 @@
 //   scan135ctl dump-config <ini> <mode>    print registers resolved from a model file
 //   scan135ctl init <ini>                  run the power-on initialisation (register writes;
 //                                          no motor or flash access)
-//   scan135ctl feed                        pull an inserted film holder in (moves the motor)
+//   scan135ctl load [seconds]              wait for a holder being pushed in, then feed it (motor)
+//   scan135ctl feed                        feed now (motor); only grips a holder that is being
+//                                          pushed in, so normally use load
+//   scan135ctl watch [seconds]             print events and holder sensor changes (read-only)
 //   scan135ctl eject                       push the film holder out (moves the motor)
 //
-// init, feed and eject change the device state; everything else only reads.
+// init, load, feed and eject change the device state; everything else only reads.
 
 #include "scan135/config/device_config.hpp"
+#include "scan135/device/events.hpp"
 #include "scan135/device/holder.hpp"
 #include "scan135/device/power_on.hpp"
 #include "scan135/device_ids.hpp"
@@ -19,12 +23,14 @@
 #include "scan135/usb/libusb_transport.hpp"
 #include "scan135/util/text.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -41,7 +47,9 @@ void print_usage()
                  "  scan135ctl read-reg <hex-address>\n"
                  "  scan135ctl dump-config <model.ini> <mode, e.g. Positive/Color/1200>\n"
                  "  scan135ctl init <model.ini>\n"
+                 "  scan135ctl load [seconds, default 60]\n"
                  "  scan135ctl feed\n"
+                 "  scan135ctl watch [seconds, default 60]\n"
                  "  scan135ctl eject\n";
 }
 
@@ -142,6 +150,102 @@ int cmd_holder_move(bool feed)
     return kExitOk;
 }
 
+int cmd_load(std::string_view seconds_text)
+{
+    const auto seconds = scan135::util::parse_unsigned(seconds_text, 10, 3600);
+    if (!seconds || *seconds == 0) {
+        throw std::invalid_argument("invalid wait time in seconds: " + std::string(seconds_text));
+    }
+    const auto transport =
+        scan135::usb::LibusbTransport::open(scan135::kPlustekVendorId, scan135::kOpticFilm135iProductId);
+    scan135::genesys::Protocol protocol(*transport);
+    if ((protocol.read_register(scan135::device::kRegStatus) & scan135::device::kStatusPowerBit) == 0) {
+        throw std::runtime_error("scanner is not initialised; run 'scan135ctl init <model.ini>' first");
+    }
+    // A holder resting in the slot cannot be fed (the rollers only catch one that
+    // is being pushed in), so it has to come out first.
+    const auto slot_occupied = [&protocol] {
+        return scan135::device::holder_present(protocol) || scan135::device::holder_at_entrance(protocol);
+    };
+    if (slot_occupied()) {
+        std::cout << "a holder is in the slot: pull it out (waiting up to " << *seconds << " s)" << '\n' << std::flush;
+        constexpr std::chrono::milliseconds kPoll{250};
+        for (std::chrono::milliseconds waited{0}; slot_occupied(); waited += kPoll) {
+            if (waited >= std::chrono::seconds{*seconds}) {
+                std::cout << "slot still occupied, nothing done\n";
+                return kExitError;
+            }
+            std::this_thread::sleep_for(kPoll);
+        }
+        std::cout << "slot is free" << '\n' << std::flush;
+    }
+    scan135::device::drain_events(*transport);
+
+    std::cout << "waiting up to " << *seconds << " s: push the film holder into the slot until the scanner takes it"
+              << '\n' << std::flush;
+    // An insertion event while the entrance sensor is clear is stale (queued
+    // before); keep waiting for a real one.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{*seconds};
+    bool inserted = false;
+    while (!inserted) {
+        const auto left =
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+        if (left.count() <= 0 ||
+            !scan135::device::wait_for_holder_insertion(*transport, left, [](const scan135::device::DeviceEvent& event) {
+                std::cout << "  ignored: " << scan135::device::to_string(event.kind) << " (" << hex(event.code, 2)
+                          << ")" << '\n' << std::flush;
+            })) {
+            std::cout << "no holder inserted, nothing done\n";
+            return kExitError;
+        }
+        inserted = scan135::device::holder_at_entrance(protocol);
+        if (!inserted) {
+            std::cout << "  ignored: stale insertion event (entrance sensor clear)" << '\n' << std::flush;
+        }
+    }
+    std::cout << "holder detected, feeding" << '\n' << std::flush;
+    const auto report = scan135::device::feed_holder(protocol, scan135::device::default_motion_timing());
+    std::cout << "holder fed in, status " << hex(report.status, 2) << '\n';
+    return kExitOk;
+}
+
+int cmd_watch(std::string_view seconds_text)
+{
+    const auto seconds = scan135::util::parse_unsigned(seconds_text, 10, 3600);
+    if (!seconds || *seconds == 0) {
+        throw std::invalid_argument("invalid watch time in seconds: " + std::string(seconds_text));
+    }
+    const auto transport =
+        scan135::usb::LibusbTransport::open(scan135::kPlustekVendorId, scan135::kOpticFilm135iProductId);
+    scan135::genesys::Protocol protocol(*transport);
+    const auto start = std::chrono::steady_clock::now();
+    const auto stamp = [&start] {
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+        return std::to_string(ms.count()) + " ms";
+    };
+    constexpr std::chrono::milliseconds kPoll{20};
+    int last_status = -1;
+    int last_gpio = -1;
+    std::cout << "watching for " << *seconds << " s (read-only)" << '\n' << std::flush;
+    while (std::chrono::steady_clock::now() - start < std::chrono::seconds{*seconds}) {
+        const auto data = transport->interrupt_in(1, kPoll);
+        if (!data.empty()) {
+            const auto event = scan135::device::decode_event(data.front());
+            std::cout << stamp() << "  EVENT " << scan135::device::to_string(event.kind) << " (" << hex(event.code, 2)
+                      << ")" << '\n' << std::flush;
+        }
+        const int status = protocol.read_register(scan135::device::kRegStatus);
+        const int gpio = protocol.read_register(scan135::device::kRegGpioInputs);
+        if (status != last_status || gpio != last_gpio || !data.empty()) {
+            std::cout << stamp() << "  0x101=" << hex(static_cast<unsigned>(status), 2)
+                      << " 0x31=" << hex(static_cast<unsigned>(gpio), 2) << '\n' << std::flush;
+            last_status = status;
+            last_gpio = gpio;
+        }
+    }
+    return kExitOk;
+}
+
 int run(const std::vector<std::string>& args)
 {
     if (args.empty()) {
@@ -157,6 +261,12 @@ int run(const std::vector<std::string>& args)
     }
     if (command == "init" && args.size() == 2) {
         return cmd_init(args[1]);
+    }
+    if (command == "load" && (args.size() == 1 || args.size() == 2)) {
+        return cmd_load(args.size() == 2 ? std::string_view(args[1]) : std::string_view("60"));
+    }
+    if (command == "watch" && (args.size() == 1 || args.size() == 2)) {
+        return cmd_watch(args.size() == 2 ? std::string_view(args[1]) : std::string_view("60"));
     }
     if ((command == "feed" || command == "eject") && args.size() == 1) {
         return cmd_holder_move(command == "feed");

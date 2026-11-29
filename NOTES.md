@@ -338,10 +338,21 @@ Still open — to record or check (USBPcap with full snaplen, **plus a `scan_seq
   Result: status 0x40 → **0xD0**, 0x32 = 03, 0x0B/0x13/0x4F/0x7E read back as written; running it again is harmless.
   The GPIO steps are read-modify-write (0x31 bit 7 low/high, 0x32 bit 1 low/high, then 0x32 bit 0). The last step
   only ever showed 03 → 03, so whether it sets bit 0 (INI `LoaderInterruptReg`) or bit 1 is not yet known.
-- ~~**Holder feed/eject on hardware**~~ → **done 2026-11-29**: `scan135ctl feed` / `eject` (`device::feed_holder()` /
-  `eject_holder()`), empty slide holder. Feed 2.4 s, ends at 0xD8 (home sensor), 0x32 = 05, 0x31 = f7; eject 1.4 s,
-  ends at 0xF8, then 0xF0 / 0x31 = ff once the holder is out, as recorded. 0x32 reads 1f → 1b afterwards: its upper
-  bits are inputs. Not done (unknown if needed): the driver's ~190 ms polling loop while a holder is inside.
+- ~~**Holder feed/eject on hardware**~~ → **done 2026-11-29**, empty slide holder: `scan135ctl load` waits for the
+  insertion event and feeds while the user still pushes (the rollers only catch a holder that is being pushed in;
+  a `feed` of a holder resting in the slot ran the motor without catching it). Feed ends at 0xD8 / 0x31 = f7 /
+  0x32 = 05, holder gripped; `eject` ends at 0xF8 with the holder out far enough to pull, then 0xF0 / 0x31 = ff.
+  Not done (unknown if needed): the driver's ~190 ms polling loop while a holder is inside.
+- **Holder sensors** (measured with `scan135ctl watch`):
+  - **0x101 bit 3** = entrance (loader) sensor, INI `LoaderSensorReg = 0x101,0x08`: set while a holder is pushed into
+    the slot, after the feed and after an eject until the holder is pulled out. The Windows driver checks only this
+    between the insertion event and the feed.
+  - **0x31 bit 3 clear** = holder fully in. On insertion both change within 1 ms of each other; on removal 0x31
+    clears ~20 ms before 0x101.
+  - **Insertion event 0x08**: fires on every push-in, 0–40 ms after the sensors; removal sends no event. The event
+    **stays queued in the scanner until the host reads it**, possibly much later, so `load` drains old events first
+    and ignores an insertion event while the entrance sensor is clear. Reads on endpoint 0x83 must wait longer than
+    its 16 ms polling interval; with 1 ms timeouts a queued event is never seen.
 - Not possible / not needed: 300 dpi (the scanner INI has a section for it, but the application offers only
   600/1200/1800/2400/3600/7200: `OpticFilm.ini` `SupportWhichDPI=2016` = bits 5..10, assuming a 75/100/150/200/300/…
   list), preview (the application has none; every recording contains exactly one scan, so the

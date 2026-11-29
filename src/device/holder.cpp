@@ -115,8 +115,8 @@ std::uint8_t move(genesys::Protocol& protocol, const std::vector<RegisterWrite>&
     return wait_for_motor(protocol, timing);
 }
 
-/// Throws unless the scanner is powered up and the motor idle.
-void check_ready(genesys::Protocol& protocol)
+/// Throws unless the scanner is powered up and the motor idle. Returns the status.
+std::uint8_t check_ready(genesys::Protocol& protocol)
 {
     const std::uint8_t status = protocol.read_register(kRegStatus);
     if ((status & kStatusPowerBit) == 0) {
@@ -125,12 +125,21 @@ void check_ready(genesys::Protocol& protocol)
     if ((status & kStatusMotorEnabled) != 0) {
         throw ProtocolError("motor is already running");
     }
+    return status;
 }
 
-void require_holder(genesys::Protocol& protocol)
+/// check_ready() plus: a holder is at the slot entrance (loader sensor).
+void check_ready_to_feed(genesys::Protocol& protocol)
+{
+    if ((check_ready(protocol) & kStatusLoaderSensor) == 0) {
+        throw ProtocolError("no film holder at the slot entrance");
+    }
+}
+
+void require_holder_inside(genesys::Protocol& protocol)
 {
     if (!holder_present(protocol)) {
-        throw ProtocolError("no film holder in the slot");
+        throw ProtocolError("no film holder in the scanner");
     }
 }
 
@@ -159,15 +168,22 @@ bool holder_present(genesys::Protocol& protocol)
     return (protocol.read_register(kRegGpioInputs) & kGpioHolderAbsent) == 0;
 }
 
+bool holder_at_entrance(genesys::Protocol& protocol)
+{
+    return (protocol.read_register(kRegStatus) & kStatusLoaderSensor) != 0;
+}
+
 HolderReport feed_holder(genesys::Protocol& protocol, const MotionTiming& timing)
 {
-    require_holder(protocol);
-    check_ready(protocol);
+    // As the Windows driver: status before and after the settle delay, never 0x31
+    // (it only reports the holder once it is fully inside).
+    check_ready_to_feed(protocol);
     timing.sleep(timing.settle_delay);
+    check_ready_to_feed(protocol);
 
     clear_gpio_bits(protocol, kLoaderGpioBit);
     static_cast<void>(protocol.read_register(kRegDataPending));
-    check_ready(protocol);
+    check_ready_to_feed(protocol);
 
     static_cast<void>(move(protocol, short_move_setup(kMotorFastForward, kFeedForwardSteps), timing));
     HolderReport report;
@@ -182,16 +198,16 @@ HolderReport feed_holder(genesys::Protocol& protocol, const MotionTiming& timing
 
 HolderReport eject_holder(genesys::Protocol& protocol, const MotionTiming& timing)
 {
-    require_holder(protocol);
+    require_holder_inside(protocol);
     static_cast<void>(protocol.read_register(kRegDataPending));
     timing.sleep(timing.settle_delay);
 
     clear_gpio_bits(protocol, kLoaderGpioBit);
-    check_ready(protocol);
+    static_cast<void>(check_ready(protocol));
     protocol.write_register(kRegGpioDirection, kGpioDirectionValue);
     protocol.write_register(kRegGpioEnable, kGpioEnableIdle);
     set_gpio_bits(protocol, kLoaderGpioBit);
-    check_ready(protocol);
+    static_cast<void>(check_ready(protocol));
 
     protocol.write_register(kRegEjectControl, kEjectBit);
     HolderReport report;

@@ -77,13 +77,13 @@ std::vector<std::string> concat(std::initializer_list<std::vector<std::string>> 
 TEST_F(HolderTest, FeedFollowsRecording)
 {
     // recording02/film_holder_insert_eject from 3.004 s (statuses shortened).
-    scanner.reads[kRegStatus] = {0xD8, 0xD8, 0xD9, 0xD1, 0xF0, 0xD9, 0xD1, 0xD9, kStatusHomeIdle};
+    scanner.reads[kRegStatus] = {0xD8, 0xD8, 0xD8, 0xD9, 0xD1, 0xF0, 0xD9, 0xD1, 0xD9, kStatusHomeIdle};
     scanner.reads[0x32] = {0x07};
 
     const HolderReport report = feed_holder(protocol, timing);
 
     const auto expected = concat({
-        {"RREG 031", "RREG 101", "RREG 032", "WREG 032=05", "RREG 100", "RREG 101",
+        {"RREG 101", "RREG 101", "RREG 032", "WREG 032=05", "RREG 100", "RREG 101",
          "WREG 002=18 0ae=00 0af=ff 03d=00 03e=1a 03f=22"},
         tables_upload(),
         {"WREG 00f=01", "RREG 101", "RREG 101", "RREG 101", full_move_line("002=1c 03d=01 03e=17 03f=42")},
@@ -116,7 +116,7 @@ TEST_F(HolderTest, EjectFollowsRecording)
 
 TEST_F(HolderTest, UploadsRecordedFastTable)
 {
-    scanner.reads[kRegStatus] = {0xD8, 0xD8, 0xD9, 0xF0, 0xD9, kStatusHomeIdle};
+    scanner.reads[kRegStatus] = {0xD8, 0xD8, 0xD8, 0xD9, 0xF0, 0xD9, kStatusHomeIdle};
     scanner.reads[0x32] = {0x07};
     static_cast<void>(feed_holder(protocol, timing));
     ASSERT_EQ(scanner.bulk_data.size(), 4U);
@@ -129,10 +129,39 @@ TEST_F(HolderTest, UploadsRecordedFastTable)
 TEST_F(HolderTest, RefusesWithoutHolder)
 {
     scanner.reads[kRegGpioInputs] = {0xFF};
-    scanner.reads[kRegStatus] = {kStatusHomeIdle};
+    scanner.reads[kRegStatus] = {0xD0}; // loader sensor clear
     EXPECT_THROW(static_cast<void>(feed_holder(protocol, timing)), ProtocolError);
     EXPECT_THROW(static_cast<void>(eject_holder(protocol, timing)), ProtocolError);
     EXPECT_FALSE(any_register_write_before_failure());
+}
+
+TEST_F(HolderTest, FeedIgnoresGpio31)
+{
+    // Right after the insertion event 0x31 still reads ff (seen on hardware);
+    // the Windows driver only looks at the loader sensor in 0x101.
+    scanner.reads[kRegGpioInputs] = {0xFF};
+    scanner.reads[kRegStatus] = {0xD8, 0xD8, 0xD8, 0xD9, 0xF0, 0xD9, kStatusHomeIdle};
+    scanner.reads[0x32] = {0x07};
+    EXPECT_NO_THROW(static_cast<void>(feed_holder(protocol, timing)));
+    EXPECT_THAT(scanner.log, Not(Contains("RREG 031")));
+}
+
+TEST_F(HolderTest, FeedStopsIfHolderIsPulledBackDuringSettleDelay)
+{
+    scanner.reads[kRegStatus] = {0xD8, 0xD0};
+    EXPECT_THROW(static_cast<void>(feed_holder(protocol, timing)), ProtocolError);
+    EXPECT_FALSE(any_register_write_before_failure());
+    EXPECT_EQ(sleeps.size(), 1U);
+}
+
+TEST_F(HolderTest, HolderSensors)
+{
+    scanner.reads[kRegStatus] = {0xD8, 0xD0};
+    EXPECT_TRUE(holder_at_entrance(protocol));
+    EXPECT_FALSE(holder_at_entrance(protocol));
+    scanner.reads[kRegGpioInputs] = {0xF7, 0xFF};
+    EXPECT_TRUE(holder_present(protocol));
+    EXPECT_FALSE(holder_present(protocol));
 }
 
 TEST_F(HolderTest, RefusesBeforePowerOn)
@@ -151,7 +180,7 @@ TEST_F(HolderTest, RefusesWhileMotorRuns)
 
 TEST_F(HolderTest, MoveTimeoutSwitchesMotorOff)
 {
-    scanner.reads[kRegStatus] = {0xD8, 0xD8, 0xD9}; // motor never stops
+    scanner.reads[kRegStatus] = {0xD8, 0xD8, 0xD8, 0xD9}; // motor never stops
     scanner.reads[0x32] = {0x07};
     try {
         static_cast<void>(feed_holder(protocol, timing));
