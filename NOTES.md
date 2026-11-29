@@ -321,6 +321,11 @@ Still open — to record or check (USBPcap with full snaplen, **plus a `scan_seq
   **0x40** (BUFEMPTY only), `read-reg 0x31` = 0xff (no holder). 0x40 is right: it is what the Windows driver reads
   first after attach in all five recordings (`RREG 101 -> 40`); d0 only appears after the init sequence. So the
   register-read path (request, wValue/wIndex encoding, 0x55 ack) works on real hardware.
+- ~~**Power-on init on hardware**~~ → **done 2026-11-29**: `scan135ctl init <ini>` (`device::power_on()`) replays
+  step 1 of the observed sequence without the flash reads and the two unknown reads (0x8A/0x26FE, 0x8E/0x00).
+  Result: status 0x40 → **0xD0**, 0x32 = 03, 0x0B/0x13/0x4F/0x7E read back as written; running it again is harmless.
+  The GPIO steps are read-modify-write (0x31 bit 7 low/high, 0x32 bit 1 low/high, then 0x32 bit 0). The last step
+  only ever showed 03 → 03, so whether it sets bit 0 (INI `LoaderInterruptReg`) or bit 1 is not yet known.
 - Not possible / not needed: 300 dpi (the scanner INI has a section for it, but the application offers only
   600/1200/1800/2400/3600/7200: `OpticFilm.ini` `SupportWhichDPI=2016` = bits 5..10, assuming a 75/100/150/200/300/…
   list), preview (the application has none; every recording contains exactly one scan, so the

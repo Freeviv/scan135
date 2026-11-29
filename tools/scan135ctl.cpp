@@ -3,10 +3,13 @@
 //   scan135ctl probe                       open the device and print its endpoints
 //   scan135ctl read-reg <addr>             read one ASIC register (hex address)
 //   scan135ctl dump-config <ini> <mode>    print registers resolved from a model file
+//   scan135ctl init <ini>                  run the power-on initialisation (register writes;
+//                                          no motor or flash access)
 //
-// Only read-only device operations are offered on purpose.
+// Apart from init, only read-only device operations are offered on purpose.
 
 #include "scan135/config/device_config.hpp"
+#include "scan135/device/power_on.hpp"
 #include "scan135/device_ids.hpp"
 #include "scan135/error.hpp"
 #include "scan135/genesys/protocol.hpp"
@@ -33,7 +36,8 @@ void print_usage()
     std::cerr << "usage:\n"
                  "  scan135ctl probe\n"
                  "  scan135ctl read-reg <hex-address>\n"
-                 "  scan135ctl dump-config <model.ini> <mode, e.g. Positive/Color/1200>\n";
+                 "  scan135ctl dump-config <model.ini> <mode, e.g. Positive/Color/1200>\n"
+                 "  scan135ctl init <model.ini>\n";
 }
 
 std::string hex(unsigned value, std::size_t width)
@@ -99,6 +103,28 @@ int cmd_dump_config(const std::string& ini_path, std::string_view mode)
     return kExitOk;
 }
 
+int cmd_init(const std::string& ini_path)
+{
+    using namespace scan135::config;
+    // Parse the model file before opening the device: a bad file never leads to USB traffic.
+    const DeviceConfig config(RegistryIni::load(ini_path), scan135::kPlustekVendorId,
+                              scan135::kOpticFilm135iProductId);
+    const auto plan = scan135::device::make_power_on_plan(config.resolve(""));
+
+    const auto transport =
+        scan135::usb::LibusbTransport::open(scan135::kPlustekVendorId, scan135::kOpticFilm135iProductId);
+    scan135::genesys::Protocol protocol(*transport);
+    const auto report = scan135::device::power_on(protocol, plan);
+
+    const bool holder = (report.gpio_inputs & scan135::device::kGpioHolderAbsent) == 0;
+    std::cout << "power-on done (" << plan.defaults.size() << " registers, " << plan.afe.size() << " AFE values)\n"
+              << "  status at attach: " << hex(report.status_at_attach, 2) << '\n'
+              << "  status now:       " << hex(report.status, 2) << '\n'
+              << "  gpio inputs 0x31: " << hex(report.gpio_inputs, 2) << (holder ? " (holder inserted)" : " (no holder)")
+              << '\n';
+    return kExitOk;
+}
+
 int run(const std::vector<std::string>& args)
 {
     if (args.empty()) {
@@ -111,6 +137,9 @@ int run(const std::vector<std::string>& args)
     }
     if (command == "read-reg" && args.size() == 2) {
         return cmd_read_register(args[1]);
+    }
+    if (command == "init" && args.size() == 2) {
+        return cmd_init(args[1]);
     }
     if (command == "dump-config" && args.size() == 3) {
         return cmd_dump_config(args[1], args[2]);

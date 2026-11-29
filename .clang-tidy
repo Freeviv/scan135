@@ -17,6 +17,7 @@ Checks: >
   -readability-magic-numbers,
   -cppcoreguidelines-pro-bounds-constant-array-index,
   -misc-non-private-member-variables-in-classes,
+  -cppcoreguidelines-non-private-member-variables-in-classes,
   -misc-include-cleaner,
   -modernize-use-trailing-return-type,
   -modernize-use-nodiscard,
