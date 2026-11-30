@@ -10,10 +10,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
-#include <cstdlib>
-#include <fstream>
 #include <functional>
-#include <iterator>
 #include <string>
 #include <vector>
 
@@ -381,113 +378,6 @@ TEST(CalibrationConfig, SetupRegistersUseRecordedOverrides)
     EXPECT_EQ(value(0x8D), 0x00);
     EXPECT_EQ(value(0x32), 0x9F);
     EXPECT_EQ(value(0x114), -1); // high bank left out, as recorded
-}
-
-} // namespace
-} // namespace scan135::device
-
-// --- optional: the recorded calibration reads of recording01/full_size_no_ir ---
-// Set SCAN135_CALIBRATION_READS to a directory with the driver's reads, named
-// as tools/capture/extract_bulk_in.py writes them (005_idx0_3072.bin ...
-// 012_idx0_663552.bin), and its final shading upload as shading_final.bin.
-
-namespace scan135::device {
-namespace {
-
-usb::Bytes load(const std::string& path)
-{
-    std::ifstream file(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-}
-
-TEST_F(CalibrationTest, RecordedReadsGiveRecordedValues)
-{
-    const char* dir = std::getenv("SCAN135_CALIBRATION_READS"); // NOLINT(concurrency-mt-unsafe)
-    if (dir == nullptr) {
-        GTEST_SKIP() << "SCAN135_CALIBRATION_READS not set";
-    }
-    const std::string base = std::string(dir) + "/";
-    for (const char* name :
-         {"005_idx0_3072.bin", "006_idx0_3072.bin", "007_idx0_31104.bin", "008_idx0_3072.bin", "009_idx0_3072.bin",
-          "010_idx0_663552.bin", "012_idx0_663552.bin", "012_idx0_663552.bin"}) {
-        scanner.bulk_responses.push_back(load(base + name));
-        ASSERT_FALSE(scanner.bulk_responses.back().empty()) << name;
-    }
-    const CalibrationResult r = calibrate(protocol, setup, constants, timing);
-
-    // What the Windows driver programmed in that session.
-    EXPECT_EQ(r.gain_codes, (std::array<std::uint8_t, 3>{0x29, 0x1A, 0x21}));
-    const std::array<int, 3> first{-31, -26, -32};
-    const std::array<int, 3> zero{-20, -19, -22};
-    const std::array<int, 3> dark{-2, 7, 0};
-    const std::array<int, 3> scan{10, 24, 15};
-    for (std::size_t c = 0; c < 3; ++c) {
-        EXPECT_NEAR(r.first_zero_offsets[c], first[c], 1) << c;
-        EXPECT_NEAR(r.zero_offsets[c], zero[c], 1) << c;
-        EXPECT_NEAR(r.dark_offsets[c], dark[c], 1) << c;
-        EXPECT_NEAR(r.scan_offsets[c], scan[c], 1) << c;
-    }
-
-    // The shading table must equal the driver's upload, except the unused bytes.
-    const usb::Bytes recorded = load(base + "shading_final.bin");
-    const usb::Bytes ours = calib::shading_table_bytes(r.shading);
-    ASSERT_EQ(ours.size(), 10528U);
-    ASSERT_GE(recorded.size(), ours.size());
-    std::size_t differences = 0;
-    for (std::size_t i = 0; i < ours.size(); ++i) {
-        if (i % calib::kShadingBlockBytes < calib::kShadingEntriesPerBlock * calib::kShadingEntryBytes) {
-            differences += ours[i] != recorded[i] ? 1U : 0U;
-        }
-    }
-    EXPECT_EQ(differences, 0U);
-}
-
-/// Recorded toggle (IR) reads of recording01/full_size_ir, extracted with the
-/// files named after their bulk transfer number: 005..009 the probes and the
-/// gain read, 010 dark, 013 white, 014/015 the final tables (0x14000 IR,
-/// 0x34000 visible).
-TEST_F(CalibrationTest, RecordedToggleReadsGiveRecordedValues)
-{
-    const char* dir = std::getenv("SCAN135_CALIBRATION_READS_IR"); // NOLINT(concurrency-mt-unsafe)
-    if (dir == nullptr) {
-        GTEST_SKIP() << "SCAN135_CALIBRATION_READS_IR not set";
-    }
-    const std::string base = std::string(dir) + "/";
-    for (const char* name : {"005_in_10000000_6144.bin", "006_in_10000000_6144.bin", "007_in_10000000_62208.bin",
-                             "008_in_10000000_6144.bin", "009_in_10000000_6144.bin", "010_in_10000000_1327104.bin",
-                             "013_in_10000000_1327104.bin", "013_in_10000000_1327104.bin"}) {
-        scanner.bulk_responses.push_back(load(base + name));
-        ASSERT_FALSE(scanner.bulk_responses.back().empty()) << name;
-    }
-    constants.pixel_gain = {0x16000, 0x16000, 0x16000};
-    constants.ir_pixel_gain = std::array<std::uint32_t, 3>{0xF000, 0xF000, 0xF000};
-    const CalibrationResult r = calibrate(protocol, setup, constants, timing);
-
-    // What the Windows driver programmed in that session.
-    EXPECT_EQ(r.gain_codes, (std::array<std::uint8_t, 3>{0x2B, 0x1D, 0x24}));
-    const std::array<int, 3> first{-20, -16, -22};
-    const std::array<int, 3> zero{-17, -13, -15};
-    const std::array<int, 3> dark{0, 11, 5};
-    const std::array<int, 3> scan{11, 27, 18};
-    for (std::size_t c = 0; c < 3; ++c) {
-        EXPECT_NEAR(r.first_zero_offsets[c], first[c], 1) << c;
-        EXPECT_NEAR(r.zero_offsets[c], zero[c], 1) << c;
-        EXPECT_NEAR(r.dark_offsets[c], dark[c], 1) << c;
-        EXPECT_NEAR(r.scan_offsets[c], scan[c], 1) << c;
-    }
-
-    const auto differences = [](const usb::Bytes& ours, const usb::Bytes& recorded) {
-        std::size_t count = 0;
-        for (std::size_t i = 0; i < ours.size(); ++i) {
-            if (i % calib::kShadingBlockBytes < calib::kShadingEntriesPerBlock * calib::kShadingEntryBytes) {
-                count += ours[i] != recorded.at(i) ? 1U : 0U;
-            }
-        }
-        return count;
-    };
-    ASSERT_TRUE(r.infrared());
-    EXPECT_EQ(differences(calib::shading_table_bytes(r.ir_shading), load(base + "014_out_10014000_10528.bin")), 0U);
-    EXPECT_EQ(differences(calib::shading_table_bytes(r.shading), load(base + "015_out_10034000_10528.bin")), 0U);
 }
 
 } // namespace

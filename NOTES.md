@@ -325,8 +325,9 @@ IR. `tests/test_scan_plan.cpp` checks every case.
 
 ## Calibration (derived 2026-11-29) → `device::calibrate()`, `device::calib::*`
 Derived from recording01 (600 dpi with and without IR) and verified two ways: fed with the recorded reads, our code
-gives the driver's AFE gains exactly, its offsets within ±1 and a **byte-identical shading table**
-(`SCAN135_CALIBRATION_READS` test); on the real scanner it gives nearly the same values as the recorded session.
+gives the driver's AFE gains exactly, its offsets within ±1 and a **byte-identical shading table** (checked once with
+the full reads; the excerpts that matter are kept in `tests/test_calibration_recorded.cpp`); on the real scanner it
+gives nearly the same values as the recorded session.
 - **Reads**: offset probes 1 line × 512 px, gain read 1 line × 5184 px, shading reads 128 lines × 864 px. In IR mode
   every read holds two lines per line (IR, then visible); the driver uses the visible one. Each read: segment regs
   0xD0..0xF8 (only before the first of a group), the read's block (recorded per mode), AFE values, 0x0D = 07,
@@ -359,8 +360,8 @@ gives the driver's AFE gains exactly, its offsets within ±1 and a **byte-identi
   For the dark read the driver also switches the IR LED off (0x19 = 00, 0x32 bit 5 cleared, after 0x03 = 20) and on
   again with the lamp. **Two shading tables**, each computed with the usual formulas from its own exposure's lines
   (even = IR, odd = visible): 0x10014000 = IR with PIXELGAIN 1..3 (0xF000), 0x10034000 = visible with PIXELGAIN
-  4..6 (0x16000). Uploaded in that order after the dark and after the white read. Checked with the recorded reads
-  (`SCAN135_CALIBRATION_READS_IR`, the bulk transfers of the capture by number): gains exact, offsets ±1, **both
+  4..6 (0x16000). Uploaded in that order after the dark and after the white read. Checked with the full recorded reads
+  (excerpts in `tests/test_calibration_recorded.cpp`): gains exact, offsets ±1, **both
   tables byte-identical** to the driver's. The scan itself is the no-IR sequence with the IR plan (`plan_scan()`),
   read in blocks of 100 lines (whole exposure pairs); `ToggleAssembler` gives R,G,B,IR.
 - **IR on the hardware (2026-11-30)**: `calibrate --ir` (no holder): gains 43/30/36 (recording: 43/29/36), check with

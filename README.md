@@ -64,11 +64,9 @@ The vendor model file `Scanapi_07b3_1436.ini` is used by an integration test if
 present (default location `Plustek/OpticFilm 135i/`, git-ignored; override with
 `-DSCAN135_VENDOR_INI=<path>`); otherwise that test is skipped.
 
-The calibration test `CalibrationTest.RecordedReadsGiveRecordedValues` replays the Windows driver's
-calibration reads if `SCAN135_CALIBRATION_READS` points to them (files from
-`tools/capture/extract_bulk_in.py` of a 600 dpi capture without IR, plus the driver's last
-upload to 0x10014000 as `shading_final.bin`, e.g. the bulk-OUT files of
-`decode_usbpcap.py --bulkdump` joined); otherwise it is skipped.
+`tests/test_calibration_recorded.cpp` checks the calibration math against the Windows
+driver with small excerpts of recorded reads (a few hundred numbers, embedded in the
+test), so no capture files are needed.
 
 ## Tool
 
