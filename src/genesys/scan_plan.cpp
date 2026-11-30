@@ -125,6 +125,13 @@ void append_big_endian(std::vector<RegisterWrite>& out, std::uint16_t first, std
 
 }  // namespace
 
+std::uint32_t line_length(unsigned dpi, bool infrared, std::size_t pixels) noexcept
+{
+    // Binned modes (<= 1800 dpi) count a quarter, full-resolution modes half a unit per pixel.
+    const auto divisor = dpi > kMaxBinnedDpi ? kFullPixelDivisor : kBinnedPixelDivisor;
+    return kLineLengthBase + (infrared ? 0U : kLineLengthNoIr) + static_cast<std::uint32_t>(pixels / divisor);
+}
+
 unsigned line_time(unsigned dpi) noexcept
 {
     return dpi == kHwDpi ? kLineTime * kStaggeredLineTimeFactor : kLineTime;
@@ -196,10 +203,7 @@ ScanPlan plan_scan(const ScanRequest& request)
     plan.lincnt = static_cast<std::uint32_t>(plan.exposures * (request.lines + plan.delays.max()));
     plan.stream_lines = plan.lincnt;
 
-    // Binned modes (<= 1800 dpi) count a quarter, full-resolution modes half a unit per pixel.
-    const auto divisor = request.dpi > kMaxBinnedDpi ? kFullPixelDivisor : kBinnedPixelDivisor;
-    plan.line_length = kLineLengthBase + (request.infrared ? 0U : kLineLengthNoIr) +
-                       static_cast<std::uint32_t>(plan.geometry.transfer_pixels / divisor);
+    plan.line_length = line_length(request.dpi, request.infrared, plan.geometry.transfer_pixels);
     plan.reg_0x2b = lookup_reg_0x2b(request.dpi, request.infrared);
 
     plan.slope = scan_slope_table(scan_step_period(request.dpi, plan.exposures));

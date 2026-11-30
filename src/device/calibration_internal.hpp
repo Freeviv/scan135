@@ -20,9 +20,12 @@ void finish_session(genesys::Protocol& protocol, const GpioSnapshot& gpio);
 
 /// The calibration without the closing finish_session(): the lamp stays on,
 /// the final shading table is uploaded, the AFE holds the scan offsets.
+/// Throws std::invalid_argument for an unsupported mode or constants of the
+/// other exposure mode.
 [[nodiscard]] CalibrationResult run_calibration(genesys::Protocol& protocol,
                                                 const std::vector<genesys::RegisterWrite>& setup,
-                                                const CalibrationConstants& constants, const MotionTiming& timing);
+                                                const CalibrationConstants& constants, const genesys::ScanRequest& mode,
+                                                const MotionTiming& timing);
 
 /// Polls `address` every timing.poll_interval until (value & mask) is set or
 /// clear as requested; ProtocolError after 5 s.

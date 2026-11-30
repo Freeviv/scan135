@@ -6,6 +6,7 @@
 #include "scan135/error.hpp"
 #include "scan135/image/line_aligner.hpp"
 #include "scan135/image/mirror.hpp"
+#include "scan135/image/resample.hpp"
 #include "scan135/image/toggle_assembler.hpp"
 
 #include <algorithm>
@@ -18,7 +19,8 @@ namespace {
 
 using genesys::RegisterWrite;
 
-constexpr unsigned kSupportedDpi = 600;
+constexpr unsigned kMaxSupportedDpi = 3600; // 7200 dpi: staggered CCD rows, not handled yet
+constexpr std::size_t kBlockBytes = std::size_t{512} * 1024;
 constexpr std::uint16_t kRegScanControl = 0x01;
 constexpr std::uint8_t kScanWithShading = 0x23; // SCAN | shading
 constexpr std::uint16_t kRegLamp = 0x03;
@@ -33,8 +35,8 @@ constexpr unsigned kFastTableSecond = 4;
 
 void check_plan(const genesys::ScanPlan& plan, const CalibrationConstants& constants)
 {
-    if (plan.request.dpi != kSupportedDpi || plan.request.film != genesys::FilmMode::Positive) {
-        throw std::invalid_argument("scan: only 600 dpi positive colour is supported so far");
+    if (plan.request.dpi > kMaxSupportedDpi) {
+        throw std::invalid_argument("scan: 7200 dpi is not supported yet");
     }
     if (plan.stream_lines == 0 || plan.exposures != (plan.request.infrared ? 2U : 1U)) {
         throw std::invalid_argument("scan: the plan has no lines");
@@ -89,8 +91,9 @@ std::pair<std::size_t, std::size_t> read_image(genesys::Protocol& protocol, cons
 {
     const std::size_t pixels = plan.geometry.transfer_pixels;
     const std::size_t line_bytes = plan.geometry.transfer_line_bytes();
-    const std::size_t per_block = plan.request.infrared ? kLinesPerBlockIr : kLinesPerBlock;
+    const std::size_t per_block = lines_per_block(plan);
     const std::size_t channels = scan_channels(plan);
+    const std::size_t output_pixels = plan.geometry.output_pixels;
     LineAssembler assembler(plan);
     detail::wait_for(protocol, kRegStatus, kStatusBufferEmptyBit, false, timing, "the first image data");
 
@@ -109,6 +112,9 @@ std::pair<std::size_t, std::size_t> read_image(genesys::Protocol& protocol, cons
             const auto first = samples.begin() + static_cast<std::ptrdiff_t>(line * per_line);
             auto aligned = assembler.push(image::Line(first, first + static_cast<std::ptrdiff_t>(per_line)));
             if (aligned) {
+                if (output_pixels != pixels) { // 2400 dpi arrives 3600 dpi wide
+                    aligned = image::downscale_line(*aligned, pixels, output_pixels, channels);
+                }
                 if (options.horizontal_mirror) {
                     image::mirror_line(*aligned, channels);
                 }
@@ -126,6 +132,41 @@ std::pair<std::size_t, std::size_t> read_image(genesys::Protocol& protocol, cons
 std::size_t scan_channels(const genesys::ScanPlan& plan) noexcept
 {
     return plan.request.infrared ? image::kChannelsWithIr : image::kChannels;
+}
+
+std::size_t lines_per_block(const genesys::ScanPlan& plan) noexcept
+{
+    const std::size_t lines = std::max<std::size_t>(1, kBlockBytes / plan.geometry.transfer_line_bytes());
+    if (plan.request.infrared) {
+        return std::max<std::size_t>(2, lines - (lines % 2));
+    }
+    return lines;
+}
+
+std::string model_file_mode(const genesys::ScanRequest& request)
+{
+    std::string path = request.film == genesys::FilmMode::Negative ? "Negative" : "Positive";
+    if (request.infrared) {
+        path += "Toggle";
+    }
+    path += "/Color/";
+    // The model file has sections for 300, 600, 1200, 3600 and 7200 dpi; the
+    // Windows driver uses 1200 for 1800 and 3600 for 2400 dpi (the captured
+    // setups match those sections).
+    switch (request.dpi) {
+    case 600:
+        return path + "600";
+    case 1200:
+    case 1800:
+        return path + "1200";
+    case 2400:
+    case 3600:
+        return path + "3600";
+    case 7200:
+        return path + "7200";
+    default:
+        throw std::invalid_argument("model_file_mode: unsupported resolution " + std::to_string(request.dpi));
+    }
 }
 
 std::vector<RegisterWrite> scan_static_registers()
@@ -171,7 +212,7 @@ ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& s
     const detail::GpioSnapshot gpio = detail::save_gpio_state(protocol);
     ScanReport report;
     try {
-        report.calibration = detail::run_calibration(protocol, setup, constants, timing);
+        report.calibration = detail::run_calibration(protocol, setup, constants, plan.request, timing);
 
         protocol.write_registers(plan.registers());
         upload_slope_tables(protocol, plan);

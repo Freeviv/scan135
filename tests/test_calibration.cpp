@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -54,6 +55,7 @@ protected:
     MotionTiming timing;
     std::vector<std::chrono::milliseconds> sleeps;
     CalibrationConstants constants; // defaults = the model file's values
+    genesys::ScanRequest mode{600, genesys::FilmMode::Positive, false, 1};
     std::vector<genesys::RegisterWrite> setup{{0x01, 0x22}, {0x32, 0x9F}};
 
     void SetUp() override
@@ -111,7 +113,7 @@ protected:
 TEST_F(CalibrationTest, ComputesValuesFromTheReads)
 {
     queue_reads();
-    const CalibrationResult r = calibrate(protocol, setup, constants, timing);
+    const CalibrationResult r = calibrate(protocol, setup, constants, mode, timing);
 
     EXPECT_EQ(r.first_zero_offsets, (std::array<int, 3>{-21, -21, -21}));
     EXPECT_EQ(r.gain_codes, (std::array<std::uint8_t, 3>{39, 39, 39})); // floor(75 - 75 * 26000 / 54784)
@@ -133,7 +135,7 @@ TEST_F(CalibrationTest, ComputesValuesFromTheReads)
 TEST_F(CalibrationTest, ProgramsTheComputedAfeValues)
 {
     queue_reads();
-    static_cast<void>(calibrate(protocol, setup, constants, timing));
+    static_cast<void>(calibrate(protocol, setup, constants, mode, timing));
     // Offsets are 9-bit sign-magnitude, high bit in 0x5D.
     EXPECT_EQ(count("WREG 051=05 05d=01 05e=15"), 2); // -21 after pass 1 and after pass 2
     EXPECT_EQ(count("WREG 051=02 05d=00 05e=27"), 1); // gain 39 (R)
@@ -144,7 +146,7 @@ TEST_F(CalibrationTest, ProgramsTheComputedAfeValues)
 TEST_F(CalibrationTest, UploadsDarkThenFinalShadingAndSwitchesLampOff)
 {
     queue_reads();
-    static_cast<void>(calibrate(protocol, setup, constants, timing));
+    static_cast<void>(calibrate(protocol, setup, constants, mode, timing));
     EXPECT_EQ(count("BULKHDR idx=0001 addr=10014000 len=10528"), 4); // dark, final, half, final
     // The dark-only table carries unity gains.
     ASSERT_GE(scanner.bulk_data.size(), 2U);
@@ -164,7 +166,7 @@ TEST_F(CalibrationTest, UploadsDarkThenFinalShadingAndSwitchesLampOff)
 TEST_F(CalibrationTest, RestoresGpioAndFinalTable)
 {
     queue_reads();
-    static_cast<void>(calibrate(protocol, setup, constants, timing));
+    static_cast<void>(calibrate(protocol, setup, constants, mode, timing));
     const std::vector<std::string> tail(scanner.log.end() - 4, scanner.log.end());
     EXPECT_EQ(tail, (std::vector<std::string>{"WREG 03a=00", "WREG 036=fc", "WREG 033=8e", "WREG 032=8f"}));
     // The last upload is the final table, not the half-gain one.
@@ -180,7 +182,7 @@ TEST_F(CalibrationTest, RestoresGpioAndFinalTable)
 TEST_F(CalibrationTest, NoMotorMove)
 {
     queue_reads();
-    static_cast<void>(calibrate(protocol, setup, constants, timing));
+    static_cast<void>(calibrate(protocol, setup, constants, mode, timing));
     for (const auto& line : scanner.log) {
         EXPECT_EQ(line.find("002=30"), std::string::npos) << line; // scan motor enable
         EXPECT_EQ(line.find("002=18"), std::string::npos) << line; // holder move
@@ -190,14 +192,14 @@ TEST_F(CalibrationTest, NoMotorMove)
 TEST_F(CalibrationTest, DarkSensorStopsWithLampOff)
 {
     queue_reads(0); // gain read without light
-    EXPECT_THROW(static_cast<void>(calibrate(protocol, setup, constants, timing)), std::runtime_error);
+    EXPECT_THROW(static_cast<void>(calibrate(protocol, setup, constants, mode, timing)), std::runtime_error);
     EXPECT_EQ(last_lamp_write(), "WREG 003=00");
 }
 
 TEST_F(CalibrationTest, DataTimeoutStopsWithLampOff)
 {
     scanner.reads[kRegStatus] = {0xD8, 0xDD}; // buffer never fills
-    EXPECT_THROW(static_cast<void>(calibrate(protocol, setup, constants, timing)), ProtocolError);
+    EXPECT_THROW(static_cast<void>(calibrate(protocol, setup, constants, mode, timing)), ProtocolError);
     EXPECT_THAT(scanner.log, Contains("WREG 003=20"));
     EXPECT_EQ(last_lamp_write(), "WREG 003=00");
 }
@@ -205,7 +207,7 @@ TEST_F(CalibrationTest, DataTimeoutStopsWithLampOff)
 TEST_F(CalibrationTest, RefusesBeforePowerOn)
 {
     scanner.reads[kRegStatus] = {0x40};
-    EXPECT_THROW(static_cast<void>(calibrate(protocol, setup, constants, timing)), ProtocolError);
+    EXPECT_THROW(static_cast<void>(calibrate(protocol, setup, constants, mode, timing)), ProtocolError);
     EXPECT_EQ(scanner.log.size(), 1U); // only the status read
 }
 
@@ -218,6 +220,7 @@ protected:
         CalibrationTest::SetUp();
         constants.pixel_gain = {0x16000, 0x16000, 0x16000};
         constants.ir_pixel_gain = std::array<std::uint32_t, 3>{0xF000, 0xF000, 0xF000};
+        mode.infrared = true;
         scanner.reads[0x32] = {0xBF}; // IR LED bit (0x20) set by the mode setup
         const auto toggle = [](std::size_t width, std::size_t lines, std::uint16_t ir, std::uint16_t visible,
                                std::uint16_t border) {
@@ -256,7 +259,7 @@ protected:
 
 TEST_F(ToggleCalibrationTest, AfeValuesComeFromTheVisibleLine)
 {
-    const CalibrationResult r = calibrate(protocol, setup, constants, timing);
+    const CalibrationResult r = calibrate(protocol, setup, constants, mode, timing);
     EXPECT_EQ(r.first_zero_offsets, (std::array<int, 3>{-21, -21, -21}));
     EXPECT_EQ(r.gain_codes, (std::array<std::uint8_t, 3>{39, 39, 39}));
     EXPECT_EQ(r.scan_offsets, (std::array<int, 3>{10, 10, 10}));
@@ -264,7 +267,7 @@ TEST_F(ToggleCalibrationTest, AfeValuesComeFromTheVisibleLine)
 
 TEST_F(ToggleCalibrationTest, ShadingPerExposure)
 {
-    const CalibrationResult r = calibrate(protocol, setup, constants, timing);
+    const CalibrationResult r = calibrate(protocol, setup, constants, mode, timing);
     ASSERT_TRUE(r.infrared());
     ASSERT_EQ(r.shading.size(), kShadingWidth * 3);
     ASSERT_EQ(r.ir_shading.size(), kShadingWidth * 3);
@@ -280,7 +283,7 @@ TEST_F(ToggleCalibrationTest, ShadingPerExposure)
 
 TEST_F(ToggleCalibrationTest, UploadsBothTablesIrFirst)
 {
-    static_cast<void>(calibrate(protocol, setup, constants, timing));
+    static_cast<void>(calibrate(protocol, setup, constants, mode, timing));
     EXPECT_EQ(count("BULKHDR idx=0001 addr=10014000 len=10528"), 4);
     EXPECT_EQ(count("BULKHDR idx=0001 addr=10034000 len=10528"), 4);
     // Dark tables: 0x14000 holds the IR exposure (300), 0x34000 the visible one (500).
@@ -296,7 +299,7 @@ TEST_F(ToggleCalibrationTest, UploadsBothTablesIrFirst)
 
 TEST_F(ToggleCalibrationTest, IrLedOffForTheDarkRead)
 {
-    static_cast<void>(calibrate(protocol, setup, constants, timing));
+    static_cast<void>(calibrate(protocol, setup, constants, mode, timing));
     const auto off = position("WREG 019=00");
     const auto dark_upload = position("BULKHDR idx=0001 addr=10014000 len=10528");
     const auto on = position("WREG 019=08");
@@ -306,6 +309,176 @@ TEST_F(ToggleCalibrationTest, IrLedOffForTheDarkRead)
     EXPECT_LT(dark_upload, on);
     EXPECT_LT(on, position("WREG 001=23")); // before the white read
     EXPECT_THAT(scanner.log, Contains("WREG 032=bf"));
+}
+
+/// Registers in effect at the start of a calibration read, as recorded.
+/// -1: not checked.
+struct ReadRegisters {
+    std::size_t read; ///< 0/1 probes, 2 gain read, 3/4 probes again, 5 dark, 6 white
+    long lincnt;      ///< 0x25..0x27
+    long line_length; ///< 0x28..0x2A
+    long reg_0x2b;
+    long dpiset;    ///< 0x2C/0x2D
+    long end_pixel; ///< 0x85..0x87
+    long reg_0x1d;
+    long acceleration; ///< 0xA4/0xA5 (= 0xAA/0xAB in the white read)
+};
+
+struct ModeCase {
+    const char* name;
+    genesys::ScanRequest mode;
+    std::size_t shading_width;
+    std::size_t table_bytes; ///< length of each shading upload
+    std::vector<ReadRegisters> reads;
+};
+
+/// Values from recording05 (1200 dpi), recording03 (negative 600 dpi) and the
+/// recording02 sweep (2400 dpi with IR), decoded per read.
+const std::vector<ModeCase>& mode_cases()
+{
+    static const std::vector<ModeCase> cases{
+        {"positive_1200",
+         {1200, genesys::FilmMode::Positive, false, 1},
+         1728,
+         21064,
+         {{0, 1, 10979, 3, 1200, 547, 0, 1},
+          {2, 1, 12147, 31, 1200, 5219, 0, 1},
+          {5, 128, 11283, 11, 400, 5219, 0, 1},
+          {6, 128, 11283, 13, 400, 5219, 0, 11}}},
+        {"negative_600",
+         {600, genesys::FilmMode::Negative, false, 1},
+         876,
+         10672,
+         {{0, 1, 10979, 3, 1200, 547, 0, 1},
+          {2, 1, 12147, 31, 1200, 5219, 0, 1},
+          {5, 128, 11070, -1, 200, 5291, 0, 1}, // 0x2B of the dark read varies between sessions
+          {6, 128, 11070, 7, 200, 5291, 0, 11}}},
+        {"positive_2400_ir",
+         {2400, genesys::FilmMode::Positive, true, 1},
+         5184,
+         63192,
+         {{0, 2, 11063, 3, 1200, 547, 0, 1},
+          {2, 2, 13399, 31, 1200, 5219, 0, 1},
+          {5, 256, 13399, 31, 1200, 5219, 1, 1},
+          {6, 256, 13399, 31, 1200, 5219, 1, 4}}},
+    };
+    return cases;
+}
+
+/// Every line `times` times (toggle reads hold an IR and a visible line per line).
+usb::Bytes repeated_lines(const usb::Bytes& data, std::size_t width, std::size_t times)
+{
+    const std::size_t line_bytes = width * 6;
+    usb::Bytes out;
+    out.reserve(times * data.size());
+    for (std::size_t at = 0; at < data.size(); at += line_bytes) {
+        for (std::size_t i = 0; i < times; ++i) {
+            out.insert(out.end(), data.begin() + static_cast<std::ptrdiff_t>(at),
+                       data.begin() + static_cast<std::ptrdiff_t>(at + line_bytes));
+        }
+    }
+    return out;
+}
+
+class CalibrationModeTest : public CalibrationTest, public ::testing::WithParamInterface<ModeCase> {
+protected:
+    void SetUp() override
+    {
+        CalibrationTest::SetUp();
+        const ModeCase& c = GetParam();
+        mode = c.mode;
+        const std::size_t exposures = mode.infrared ? 2 : 1;
+        if (mode.infrared) {
+            constants.pixel_gain = {0x16000, 0x16000, 0x16000};
+            constants.ir_pixel_gain = std::array<std::uint32_t, 3>{0xF000, 0xF000, 0xF000};
+        }
+        const auto flat = [](std::uint16_t v) {
+            return [v](std::size_t x, std::size_t, std::size_t) { return x < 6 ? std::uint16_t{40} : v; };
+        };
+        const std::size_t w = c.shading_width;
+        for (const auto& read : {probe(3000), probe(5540), image(5184, 1, flat(26000)), probe(6000), probe(11080)}) {
+            scanner.bulk_responses.push_back(repeated_lines(read, read.size() / 6, exposures));
+        }
+        for (const std::uint16_t level : std::array<std::uint16_t, 3>{500, 54000, 40000}) {
+            scanner.bulk_responses.push_back(repeated_lines(image(w, kShadingLines, flat(level)), w, exposures));
+        }
+    }
+
+    /// Register state at the start of each read (0x0F = 01), from the log.
+    [[nodiscard]] std::vector<std::map<std::uint16_t, std::uint8_t>> states_at_reads() const
+    {
+        std::vector<std::map<std::uint16_t, std::uint8_t>> states;
+        std::map<std::uint16_t, std::uint8_t> state;
+        for (const auto& line : scanner.log) {
+            if (line.rfind("WREG ", 0) != 0) {
+                continue;
+            }
+            for (std::size_t at = 5; at + 6 <= line.size(); at += 7) {
+                const auto reg = static_cast<std::uint16_t>(std::stoul(line.substr(at, 3), nullptr, 16));
+                const auto value = static_cast<std::uint8_t>(std::stoul(line.substr(at + 4, 2), nullptr, 16));
+                state[reg] = value;
+                if (reg == 0x0F && value == 0x01) {
+                    states.push_back(state);
+                }
+            }
+        }
+        return states;
+    }
+};
+
+TEST_P(CalibrationModeTest, ReadRegistersMatchTheRecording)
+{
+    static_cast<void>(calibrate(protocol, setup, constants, mode, timing));
+    const auto states = states_at_reads();
+    ASSERT_EQ(states.size(), 8U); // 4 probes, gain, dark, white, verification
+    for (const ReadRegisters& r : GetParam().reads) {
+        const auto& st = states.at(r.read);
+        const auto value = [&st](std::uint16_t first, unsigned bytes) {
+            long v = 0;
+            for (unsigned i = 0; i < bytes; ++i) {
+                v = (v << 8U) | st.at(static_cast<std::uint16_t>(first + i));
+            }
+            return v;
+        };
+        SCOPED_TRACE("read " + std::to_string(r.read));
+        EXPECT_EQ(value(0x25, 3), r.lincnt);
+        EXPECT_EQ(value(0x28, 3), r.line_length);
+        if (r.reg_0x2b >= 0) {
+            EXPECT_EQ(value(0x2B, 1), r.reg_0x2b);
+        }
+        EXPECT_EQ(value(0x2C, 2), r.dpiset);
+        EXPECT_EQ(value(0x85, 3), r.end_pixel);
+        EXPECT_EQ(value(0x1D, 1), r.reg_0x1d);
+        EXPECT_EQ(value(0xA4, 2), r.acceleration);
+        if (r.read == 6) {
+            EXPECT_EQ(value(0xAA, 2), r.acceleration);
+        }
+    }
+}
+
+TEST_P(CalibrationModeTest, ShadingTablesHaveTheScanWidth)
+{
+    const CalibrationResult r = calibrate(protocol, setup, constants, mode, timing);
+    const ModeCase& c = GetParam();
+    EXPECT_EQ(r.shading.size(), c.shading_width * 3);
+    const std::string upload = "addr=10014000 len=" + std::to_string(c.table_bytes);
+    EXPECT_EQ(count("BULKHDR idx=0001 " + upload), 4);
+    EXPECT_EQ(count("BULKHDR idx=0001 addr=10034000 len=" + std::to_string(c.table_bytes)), mode.infrared ? 4 : 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(RecordedModes, CalibrationModeTest, ::testing::ValuesIn(mode_cases()),
+                         [](const ::testing::TestParamInfo<ModeCase>& param) { return std::string(param.param.name); });
+
+TEST_F(CalibrationTest, RefusesUnsupportedModesBeforeTouchingTheDevice)
+{
+    mode.dpi = 7200;
+    EXPECT_THROW(static_cast<void>(calibrate(protocol, setup, constants, mode, timing)), std::invalid_argument);
+    mode.dpi = 3600; // without IR: not captured
+    EXPECT_THROW(static_cast<void>(calibrate(protocol, setup, constants, mode, timing)), std::invalid_argument);
+    mode.dpi = 600;
+    mode.infrared = true; // but constants without IR gains
+    EXPECT_THROW(static_cast<void>(calibrate(protocol, setup, constants, mode, timing)), std::invalid_argument);
+    EXPECT_TRUE(scanner.log.empty());
 }
 
 TEST(CalibrationMath, ExposureLinesSplitsAlternatingLines)

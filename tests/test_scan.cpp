@@ -78,7 +78,7 @@ protected:
         scanner.reads[0x33] = {0x0E};
     }
 
-    void queue_calibration()
+    void queue_calibration(std::size_t shading_width = kShadingWidth)
     {
         const auto flat = [](std::uint16_t v) {
             return [v](std::size_t x, std::size_t, std::size_t) { return x < 6 ? std::uint16_t{100} : v; };
@@ -88,9 +88,9 @@ protected:
                                   image(5184, 1, flat(26000)),
                                   probe(6000),
                                   probe(11080),
-                                  image(kShadingWidth, kShadingLines, flat(500)),
-                                  image(kShadingWidth, kShadingLines, flat(54000)),
-                                  image(kShadingWidth, kShadingLines, flat(40000))};
+                                  image(shading_width, kShadingLines, flat(500)),
+                                  image(shading_width, kShadingLines, flat(54000)),
+                                  image(shading_width, kShadingLines, flat(40000))};
     }
 
     /// Raw scan stream: sample = 1000 * channel + raw line number, so the
@@ -100,7 +100,7 @@ protected:
         const std::size_t width = plan.geometry.transfer_pixels;
         std::size_t line = 0;
         while (line < plan.stream_lines) {
-            const std::size_t n = std::min(kLinesPerBlock, plan.stream_lines - line);
+            const std::size_t n = std::min(lines_per_block(plan), plan.stream_lines - line);
             const std::size_t first = line;
             scanner.bulk_responses.push_back(image(width, n, [first](std::size_t, std::size_t c, std::size_t l) {
                 return static_cast<std::uint16_t>((1000 * c) + first + l);
@@ -151,7 +151,7 @@ TEST_F(ScanTest, MirrorsLinesWhenAsked)
     const std::size_t width = plan.geometry.transfer_pixels;
     std::size_t line = 0;
     while (line < plan.stream_lines) {
-        const std::size_t n = std::min(kLinesPerBlock, plan.stream_lines - line);
+        const std::size_t n = std::min(lines_per_block(plan), plan.stream_lines - line);
         scanner.bulk_responses.push_back(image(width, n, [](std::size_t x, std::size_t c, std::size_t) {
             return static_cast<std::uint16_t>((10 * x) + c);
         }));
@@ -227,7 +227,7 @@ protected:
         const std::size_t width = plan.geometry.transfer_pixels;
         std::size_t line = 0;
         while (line < plan.stream_lines) {
-            const std::size_t n = std::min(kLinesPerBlockIr, plan.stream_lines - line);
+            const std::size_t n = std::min(lines_per_block(plan), plan.stream_lines - line);
             const std::size_t first = line;
             scanner.bulk_responses.push_back(image(width, n, [first](std::size_t x, std::size_t c, std::size_t l) {
                 return static_cast<std::uint16_t>((first + l) % 2 == 0 ? 7000 + x : (1000 * c) + x);
@@ -285,6 +285,79 @@ TEST_F(IrScanTest, RefusesConstantsOfTheOtherMode)
     EXPECT_TRUE(scanner.log.empty());
 }
 
+TEST_F(ScanTest, NegativeFilmUsesTheWiderWindow)
+{
+    plan = genesys::plan_scan({600, genesys::FilmMode::Negative, false, 50});
+    queue_calibration(876);
+    queue_scan();
+    const ScanReport report = scan(protocol, setup, constants, plan, options, timing, sink);
+    EXPECT_EQ(report.output_lines, 50U);
+    ASSERT_EQ(lines.at(0).size(), 876U * 3);
+    // 99 lines per block (512 KiB / 5256 B): 54 raw lines fit into one.
+    EXPECT_THAT(scanner.log, Contains("BULKHDR idx=0008 addr=10000000 len=" + std::to_string(54 * 876 * 6)));
+}
+
+TEST_F(ScanTest, ScalesTwentyFourHundredDpiDown)
+{
+    plan = genesys::plan_scan({2400, genesys::FilmMode::Positive, false, 4});
+    ASSERT_EQ(plan.geometry.transfer_pixels, 5184U);
+    ASSERT_EQ(plan.geometry.output_pixels, 3456U);
+    queue_calibration(5184);
+    // Each transferred pixel x carries x, so a 3:2 area average is predictable.
+    const std::size_t width = plan.geometry.transfer_pixels;
+    std::size_t line = 0;
+    while (line < plan.stream_lines) {
+        const std::size_t n = std::min(lines_per_block(plan), plan.stream_lines - line);
+        scanner.bulk_responses.push_back(
+            image(width, n, [](std::size_t x, std::size_t, std::size_t) { return static_cast<std::uint16_t>(x); }));
+        line += n;
+    }
+    const ScanReport report = scan(protocol, setup, constants, plan, options, timing, sink);
+    EXPECT_EQ(report.output_lines, 4U);
+    ASSERT_EQ(lines.at(0).size(), 3456U * 3);
+    // Output pixel 0 covers input pixels 0 and half of 1: (0 + 0.5) / 1.5.
+    EXPECT_NEAR(lines[0][0], 1.0 / 3.0, 1.0);
+    EXPECT_NEAR(lines[0][std::size_t{3} * 3455], 5183 - (1.0 / 3.0), 1.0);
+}
+
+TEST(ScanModes, ModelFileSections)
+{
+    using genesys::FilmMode;
+    EXPECT_EQ(model_file_mode({600, FilmMode::Positive, false, 1}), "Positive/Color/600");
+    EXPECT_EQ(model_file_mode({600, FilmMode::Positive, true, 1}), "PositiveToggle/Color/600");
+    EXPECT_EQ(model_file_mode({1800, FilmMode::Negative, true, 1}), "NegativeToggle/Color/1200");
+    EXPECT_EQ(model_file_mode({1200, FilmMode::Negative, false, 1}), "Negative/Color/1200");
+    EXPECT_EQ(model_file_mode({2400, FilmMode::Positive, false, 1}), "Positive/Color/3600");
+    EXPECT_EQ(model_file_mode({3600, FilmMode::Positive, true, 1}), "PositiveToggle/Color/3600");
+    EXPECT_THROW(static_cast<void>(model_file_mode({300, FilmMode::Positive, false, 1})), std::invalid_argument);
+}
+
+TEST(ScanModes, LinesPerBlockAsRecorded)
+{
+    using genesys::FilmMode;
+    const auto per_block = [](unsigned dpi, FilmMode film, bool ir) {
+        return lines_per_block(genesys::plan_scan({dpi, film, ir, 10}));
+    };
+    // Block sizes of the recorded scans divided by their line sizes.
+    EXPECT_EQ(per_block(600, FilmMode::Positive, false), 101U);
+    EXPECT_EQ(per_block(600, FilmMode::Positive, true), 100U);
+    EXPECT_EQ(per_block(600, FilmMode::Negative, false), 99U);
+    EXPECT_EQ(per_block(600, FilmMode::Negative, true), 98U);
+    EXPECT_EQ(per_block(1200, FilmMode::Positive, false), 50U);
+    EXPECT_EQ(per_block(1200, FilmMode::Positive, true), 50U);
+    EXPECT_EQ(per_block(1800, FilmMode::Positive, false), 33U);
+    EXPECT_EQ(per_block(2400, FilmMode::Positive, false), 16U);
+    EXPECT_EQ(per_block(3600, FilmMode::Positive, true), 16U);
+}
+
+TEST_F(ScanTest, RefusesSevenThousandTwoHundredDpi)
+{
+    const auto other = genesys::plan_scan({7200, genesys::FilmMode::Positive, false, 10});
+    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, other, options, timing, sink)),
+                 std::invalid_argument);
+    EXPECT_TRUE(scanner.log.empty());
+}
+
 TEST(ScanOptionsTest, ReadsHorizontalMirror)
 {
     config::Settings mode;
@@ -331,14 +404,6 @@ TEST_F(ScanTest, RefusesWithoutHolder)
     scanner.reads[kRegGpioInputs] = {0xFF};
     EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, plan, options, timing, sink)), ProtocolError);
     EXPECT_THAT(scanner.log, Not(Contains("WREG 003=30")));
-}
-
-TEST_F(ScanTest, RefusesOtherModesBeforeTouchingTheDevice)
-{
-    const auto other = genesys::plan_scan({1200, genesys::FilmMode::Positive, true, 100});
-    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, other, options, timing, sink)),
-                 std::invalid_argument);
-    EXPECT_TRUE(scanner.log.empty());
 }
 
 } // namespace

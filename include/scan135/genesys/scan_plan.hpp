@@ -79,6 +79,11 @@ struct ScanPlan {
     [[nodiscard]] std::vector<RegisterWrite> registers() const;
 };
 
+/// Regs 0x28..0x2A for a read of `pixels` transferred pixels in a scan mode:
+/// 10807 + 44 without IR + pixels / 4 up to 1800 dpi (binned) or / 2 above.
+/// The calibration reads use it too, with their own widths (NOTES.md).
+[[nodiscard]] std::uint32_t line_length(unsigned dpi, bool infrared, std::size_t pixels) noexcept;
+
 /// Plans a scan. Throws std::invalid_argument for an unsupported resolution,
 /// zero lines, more lines than the holder area (AreaPage: 10 inches), or a
 /// combination whose reg 0x2B value has not been captured yet (no IR at

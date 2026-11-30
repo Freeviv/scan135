@@ -81,6 +81,7 @@ test), so no capture files are needed.
 ./build/debug/tools/scan135ctl calibrate path/to/Scanapi_07b3_1436.ini   # lamp on ~3 s, no motor
 ./build/debug/tools/scan135ctl scan path/to/Scanapi_07b3_1436.ini scans/out.ppm   # 600 dpi, moves the holder
 ./build/debug/tools/scan135ctl scan path/to/Scanapi_07b3_1436.ini scans/out.ppm --ir   # also IR: scans/out.ppm.ir.pgm
+./build/debug/tools/scan135ctl scan path/to/Scanapi_07b3_1436.ini scans/out.ppm 2400 --dpi 2400 --negative   # 1 inch
 ./build/debug/tools/scan135ctl eject   # push it out again (motor)
 ```
 

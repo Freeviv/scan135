@@ -5,6 +5,7 @@
 #include "scan135/device/calibration_math.hpp"
 #include "scan135/device/holder.hpp"
 #include "scan135/genesys/protocol.hpp"
+#include "scan135/genesys/scan_plan.hpp"
 
 #include <array>
 #include <cstdint>
@@ -12,10 +13,13 @@
 #include <vector>
 
 /// Calibration of the 135i, as the Windows driver does it before a scan
-/// (NOTES.md, "Calibration"). Implemented for 600 dpi colour, without IR and
-/// with IR (toggle mode): the register blocks of the individual reads are the
-/// ones recorded for these modes (recording01/full_size_no_ir, full_size_ir);
-/// all values computed by the driver are computed here with calibration_math.hpp.
+/// (NOTES.md, "Calibration"). Implemented for colour at 600..3600 dpi,
+/// positive and negative film, without and with IR (toggle mode); not 7200 dpi
+/// and not 3600 dpi without IR (not captured). The register blocks of the reads
+/// are the ones recorded at 600 dpi (recording01) with the mode-dependent values
+/// replaced (resolution, window, line count and length, 0x2B, acceleration),
+/// as all captures 600..3600 dpi show; all values computed by the driver are
+/// computed here with calibration_math.hpp.
 ///
 /// In toggle mode every read holds two lines per line, the IR exposure first.
 /// The AFE values come from the visible line; dark and white shading are
@@ -26,7 +30,8 @@
 ///   1. AFE offsets: gain 0, probe offsets +128/+255 on 512 pixels, solve for black 0
 ///   2. AFE gains: one line of 5184 pixels at gain 0 -> gain codes (target LINEGAIN)
 ///   3. offsets again with the new gains
-///   4. lamp off, offsets at the LINEDARK pedestal, 128 dark lines -> dark shading
+///   4. lamp off, offsets at the LINEDARK pedestal, 128 dark lines of the scan's
+///      width and resolution -> dark shading
 ///   5. lamp on, offsets at the scan pedestal, 128 white lines with the dark
 ///      table active -> shading gains (PIXELGAIN)
 ///   6. verification: 128 more white lines with half the final gains (the
@@ -87,17 +92,23 @@ struct CalibrationResult {
     [[nodiscard]] bool infrared() const noexcept { return !ir_shading.empty(); }
 };
 
-/// Width of the shading reads at 600 dpi and their line count.
+/// Width of the shading reads at 600 dpi (positive) and their line count; the
+/// width of other modes is the scan's (genesys::ScanGeometry::transfer_pixels).
 inline constexpr std::size_t kShadingWidth = 864;
 inline constexpr std::size_t kShadingLines = 128;
 
-/// Runs the calibration. Needs power_on() first; the motor must be idle.
+/// Runs the calibration for `mode` (ScanRequest::lines is not used). `setup`
+/// and `constants` must come from the model file mode of the same request
+/// (model_file_mode() in scan.hpp). Needs power_on() first; the motor must be idle.
 /// `timing.sleep` is used for the lamp delays and status polling.
-/// Throws ProtocolError on device errors or timeouts (the lamp is switched off
+/// Throws std::invalid_argument for an unsupported mode or constants of the
+/// other exposure mode (before any device access), ProtocolError on device
+/// errors or timeouts (the lamp is switched off
 /// on the way out) and std::runtime_error if the measured data is unusable
 /// (e.g. no light reaches the sensor).
 CalibrationResult calibrate(genesys::Protocol& protocol, const std::vector<genesys::RegisterWrite>& setup,
-                            const CalibrationConstants& constants, const MotionTiming& timing);
+                            const CalibrationConstants& constants, const genesys::ScanRequest& mode,
+                            const MotionTiming& timing);
 
 } // namespace scan135::device
 

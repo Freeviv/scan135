@@ -11,12 +11,14 @@
 //   scan135ctl feed                        feed now (motor); only grips a holder that is being
 //                                          pushed in, so normally use load
 //   scan135ctl watch [seconds]             print events and holder sensor changes (read-only)
-//   scan135ctl calibrate <ini> [--ir]      calibrate for 600 dpi colour (lamp on ~3 s, no motor);
-//                                          --ir: IR toggle mode (two exposures, two tables)
-//   scan135ctl scan <ini> <out.ppm> [lines] [--ir]
-//                                          calibrate and scan 600 dpi colour (moves the holder);
-//                                          writes a 16-bit PPM and the raw stream as <out>.raw;
-//                                          --ir also scans infrared, written as <out>.ir.pgm
+//   scan135ctl calibrate <ini> [mode options]
+//                                          calibrate for a colour scan mode (lamp on, no motor)
+//   scan135ctl scan <ini> <out.ppm> [lines] [mode options]
+//                                          calibrate and scan (moves the holder); writes a 16-bit
+//                                          PPM and the raw stream as <out>.raw; lines default to
+//                                          the whole holder (10 inches)
+//   mode options: --dpi 600|1200|1800|2400|3600 (default 600), --negative, --ir (IR toggle
+//                 mode: two exposures; scan writes the IR channel as <out>.ir.pgm)
 //   scan135ctl eject                       push the film holder out (moves the motor)
 //
 // init, load, feed, eject, calibrate and scan change the device state; everything else only reads.
@@ -30,6 +32,7 @@
 #include "scan135/device_ids.hpp"
 #include "scan135/error.hpp"
 #include "scan135/genesys/protocol.hpp"
+#include "scan135/genesys/scan_geometry.hpp"
 #include "scan135/usb/libusb_transport.hpp"
 #include "scan135/util/text.hpp"
 
@@ -42,6 +45,7 @@
 #include <exception>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -65,8 +69,8 @@ void print_usage()
                  "  scan135ctl load [seconds, default 60]\n"
                  "  scan135ctl feed\n"
                  "  scan135ctl watch [seconds, default 60]\n"
-                 "  scan135ctl calibrate <model.ini> [--ir]\n"
-                 "  scan135ctl scan <model.ini> <out.ppm> [lines at 600 dpi, default 6000 = 10 inches] [--ir]\n"
+                 "  scan135ctl calibrate <model.ini> [--dpi N] [--negative] [--ir]\n"
+                 "  scan135ctl scan <model.ini> <out.ppm> [lines, default 10 inches] [--dpi N] [--negative] [--ir]\n"
                  "  scan135ctl eject\n";
 }
 
@@ -279,29 +283,31 @@ std::string triple(const std::array<T, 3>& v)
     return std::to_string(+v[0]) + " / " + std::to_string(+v[1]) + " / " + std::to_string(+v[2]);
 }
 
-/// Model file mode of the 600 dpi positive colour scan, with IR the toggle mode.
-std::string mode_path(bool infrared)
+/// Scan mode from the command line: resolution, film and IR (lines unset).
+std::string describe(const scan135::genesys::ScanRequest& request)
 {
-    return infrared ? "PositiveToggle/Color/600" : "Positive/Color/600";
+    return std::to_string(request.dpi) + " dpi " +
+           (request.film == scan135::genesys::FilmMode::Negative ? "negative" : "positive") + " colour" +
+           (request.infrared ? " with IR" : "");
 }
 
-int cmd_calibrate(const std::string& ini_path, bool infrared)
+int cmd_calibrate(const std::string& ini_path, const scan135::genesys::ScanRequest& request)
 {
     using namespace scan135::config;
     namespace dev = scan135::device;
     const DeviceConfig config(RegistryIni::load(ini_path), scan135::kPlustekVendorId,
                               scan135::kOpticFilm135iProductId);
-    const Settings mode = config.resolve(mode_path(infrared));
+    const Settings mode = config.resolve(dev::model_file_mode(request));
     const auto constants = dev::calibration_constants(mode);
     const auto setup = dev::calibration_setup_registers(mode);
 
     const auto transport =
         scan135::usb::LibusbTransport::open(scan135::kPlustekVendorId, scan135::kOpticFilm135iProductId);
     scan135::genesys::Protocol protocol(*transport);
-    std::cout << "calibrating (600 dpi colour" << (infrared ? " with IR" : "") << ", lamp on for a few seconds)"
+    std::cout << "calibrating (" << describe(request) << ", lamp on for a few seconds)"
               << '\n'
               << std::flush;
-    const auto r = dev::calibrate(protocol, setup, constants, dev::default_motion_timing());
+    const auto r = dev::calibrate(protocol, setup, constants, request, dev::default_motion_timing());
 
     const auto percent = [](const dev::calib::ChannelValues& v) {
         return dev::calib::ChannelValues{v[0] * 100, v[1] * 100, v[2] * 100};
@@ -331,20 +337,26 @@ int cmd_calibrate(const std::string& ini_path, bool infrared)
     return kExitOk;
 }
 
-int cmd_scan(const std::string& ini_path, const std::string& out_path, std::string_view lines_text, bool infrared)
+int cmd_scan(const std::string& ini_path, const std::string& out_path, std::string_view lines_text,
+             scan135::genesys::ScanRequest request)
 {
     using namespace scan135::config;
     namespace dev = scan135::device;
-    const auto lines = scan135::util::parse_unsigned(lines_text, 10, 6000);
+    const unsigned max_lines = 10 * request.dpi; // the holder area (AreaPage: 10 inches)
+    const auto lines = lines_text.empty() ? std::optional<std::uint64_t>(max_lines)
+                                          : scan135::util::parse_unsigned(lines_text, 10, max_lines);
     if (!lines || *lines == 0) {
-        throw std::invalid_argument("invalid line count (1..6000): " + std::string(lines_text));
+        throw std::invalid_argument("invalid line count (1.." + std::to_string(max_lines) +
+                                    "): " + std::string(lines_text));
     }
+    request.lines = *lines;
+    const bool infrared = request.infrared;
     const DeviceConfig config(RegistryIni::load(ini_path), scan135::kPlustekVendorId,
                               scan135::kOpticFilm135iProductId);
-    const Settings mode = config.resolve(mode_path(infrared));
+    const Settings mode = config.resolve(dev::model_file_mode(request));
     const auto constants = dev::calibration_constants(mode);
     const auto setup = dev::calibration_setup_registers(mode);
-    const auto plan = scan135::genesys::plan_scan({600, scan135::genesys::FilmMode::Positive, infrared, *lines});
+    const auto plan = scan135::genesys::plan_scan(request);
     const auto options = dev::scan_options(mode);
 
     const std::string ir_path = out_path + ".ir.pgm";
@@ -361,9 +373,10 @@ int cmd_scan(const std::string& ini_path, const std::string& out_path, std::stri
     for (auto* stream : {&image, &raw, &ir_image}) {
         stream->exceptions(std::ios::badbit | std::ios::failbit);
     }
-    image << "P6\n" << plan.geometry.transfer_pixels << ' ' << *lines << "\n65535\n";
+    const std::size_t width = plan.geometry.output_pixels;
+    image << "P6\n" << width << ' ' << *lines << "\n65535\n";
     if (infrared) {
-        ir_image << "P5\n" << plan.geometry.transfer_pixels << ' ' << *lines << "\n65535\n";
+        ir_image << "P5\n" << width << ' ' << *lines << "\n65535\n";
     }
 
     // PPM/PGM samples are big-endian. With IR the line is R,G,B,IR per pixel.
@@ -393,14 +406,14 @@ int cmd_scan(const std::string& ini_path, const std::string& out_path, std::stri
     const auto transport =
         scan135::usb::LibusbTransport::open(scan135::kPlustekVendorId, scan135::kOpticFilm135iProductId);
     scan135::genesys::Protocol protocol(*transport);
-    std::cout << "calibrating and scanning " << *lines << " lines at 600 dpi" << (infrared ? " with IR" : "") << " (" << plan.stream_lines
+    std::cout << "calibrating and scanning " << *lines << " lines, " << describe(request) << " (" << plan.stream_lines
               << " raw lines, " << plan.stream_bytes() / 1024 << " KiB)" << '\n' << std::flush;
     const auto report =
         dev::scan(protocol, setup, constants, plan, options, dev::default_motion_timing(), sink, raw_sink);
     std::cout << "gain codes " << triple(report.calibration.gain_codes) << ", scan offsets "
               << triple(report.calibration.scan_offsets) << '\n'
               << "read " << report.raw_lines << " raw lines, wrote " << report.output_lines << " lines to " << out_path
-              << " (" << plan.geometry.transfer_pixels << " px wide, "
+              << " (" << width << " px wide, "
               << (options.horizontal_mirror ? "mirrored" : "not mirrored") << "), raw stream to " << out_path
               << ".raw (as read)" << (infrared ? ", IR to " + ir_path : std::string{}) << '\n'
               << "status after the scan: " << hex(report.status_after, 2)
@@ -431,18 +444,33 @@ int run(const std::vector<std::string>& args)
         return cmd_load(args.size() == 2 ? std::string_view(args[1]) : std::string_view("60"));
     }
     if (command == "scan" || command == "calibrate") {
-        std::vector<std::string> rest(args.begin() + 1, args.end());
-        const auto ir_flag = std::find(rest.begin(), rest.end(), "--ir");
-        const bool infrared = ir_flag != rest.end();
-        if (infrared) {
-            rest.erase(ir_flag);
+        // Mode options anywhere after the command; the rest are positional.
+        scan135::genesys::ScanRequest request;
+        std::vector<std::string> rest;
+        for (std::size_t i = 1; i < args.size(); ++i) {
+            if (args[i] == "--ir") {
+                request.infrared = true;
+            }
+            else if (args[i] == "--negative") {
+                request.film = scan135::genesys::FilmMode::Negative;
+            }
+            else if (args[i] == "--dpi" && i + 1 < args.size()) {
+                const auto dpi = scan135::util::parse_unsigned(args[++i], 10, 7200);
+                if (!dpi || !scan135::genesys::is_supported_dpi(static_cast<unsigned>(*dpi))) {
+                    throw std::invalid_argument("unsupported resolution: " + args[i]);
+                }
+                request.dpi = static_cast<unsigned>(*dpi);
+            }
+            else {
+                rest.push_back(args[i]);
+            }
         }
         if (command == "scan" && (rest.size() == 2 || rest.size() == 3)) {
-            return cmd_scan(rest[0], rest[1], rest.size() == 3 ? std::string_view(rest[2]) : std::string_view("6000"),
-                            infrared);
+            return cmd_scan(rest[0], rest[1], rest.size() == 3 ? std::string_view(rest[2]) : std::string_view(),
+                            request);
         }
         if (command == "calibrate" && rest.size() == 1) {
-            return cmd_calibrate(rest[0], infrared);
+            return cmd_calibrate(rest[0], request);
         }
     }
     if (command == "watch" && (args.size() == 1 || args.size() == 2)) {

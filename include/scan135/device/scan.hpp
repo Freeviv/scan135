@@ -9,15 +9,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 /// A complete scan as the Windows driver does it: calibration, then without
 /// switching the lamp off the scan itself (recording01/full_size_no_ir).
 ///
-/// Supported for now: 600 dpi colour positive film, without IR or with IR
-/// (toggle mode: the stream alternates between an IR and a visible exposure).
-/// These are the modes whose calibration register blocks were recorded; other
-/// modes need their own blocks (see NOTES.md, "Calibration").
+/// Supported: colour at 600, 1200, 1800, 2400 and 3600 dpi, positive and
+/// negative film, without IR or with IR (toggle mode: the stream alternates
+/// between an IR and a visible exposure); not 7200 dpi (staggered CCD rows) and
+/// not 3600 dpi without IR (not captured, plan_scan() refuses it). Negative
+/// film is delivered as scanned (not inverted).
 ///
 /// The scan moves the holder through the scanner by the planned number of
 /// lines (6 motor steps per line at 600 dpi); the holder passes out at the back
@@ -28,7 +30,8 @@ namespace scan135::device {
 
 /// Receives each colour-aligned output line: pixel-interleaved 16-bit samples,
 /// R,G,B without IR and R,G,B,IR with IR (scan_channels()),
-/// geometry.transfer_pixels pixels (mirrored if ScanOptions say so, not scaled).
+/// geometry.output_pixels pixels (2400 dpi is read 3600 dpi wide and scaled
+/// down), mirrored if ScanOptions say so.
 using LineSink = std::function<void(const std::vector<std::uint16_t>& line)>;
 
 /// Receives every raw block as read from the scanner (optional, for debugging).
@@ -51,10 +54,15 @@ struct ScanReport {
     std::uint8_t status_home{};  ///< 0x101 once the holder is home again (0xF8)
 };
 
-/// Lines per bulk transfer, as the Windows driver reads them at 600 dpi
-/// (with IR an even number, so a block holds whole exposure pairs).
-inline constexpr std::size_t kLinesPerBlock = 101;
-inline constexpr std::size_t kLinesPerBlockIr = 100;
+/// Lines per bulk transfer, as the Windows driver reads them: as many as fit
+/// into 512 KiB, with IR an even number (whole exposure pairs). E.g. 101 at
+/// 600 dpi, 99 for negative film, 50 at 1200 dpi, 16 at 2400 dpi.
+[[nodiscard]] std::size_t lines_per_block(const genesys::ScanPlan& plan) noexcept;
+
+/// The model file section of a scan mode, for config::DeviceConfig::resolve(),
+/// e.g. "NegativeToggle/Color/1200" for negative film at 1800 dpi with IR.
+/// Throws std::invalid_argument for an unsupported resolution.
+[[nodiscard]] std::string model_file_mode(const genesys::ScanRequest& request);
 
 /// Samples per pixel of the lines a plan delivers: 3 (R,G,B) or 4 (R,G,B,IR).
 [[nodiscard]] std::size_t scan_channels(const genesys::ScanPlan& plan) noexcept;
@@ -66,13 +74,13 @@ inline constexpr std::size_t kLinesPerBlockIr = 100;
 [[nodiscard]] std::vector<genesys::RegisterWrite> scan_static_registers();
 
 /// Calibrates and scans. Needs power_on() and a fed-in holder; the motor must
-/// be idle. `setup` and `constants` must come from the mode that matches the
-/// plan: PositiveToggle/Color/600 for IR (constants.ir_pixel_gain set),
-/// Positive/Color/600 without. Lines go to `sink` as they arrive (`raw` gets the unprocessed
-/// blocks if set). At the end the lamp is switched off and the GPIO state of
-/// before the call restored, also when an exception leaves the function.
-/// After a successful scan it waits until the holder is home again
-/// (wait_for_holder_home()), so the motor is idle when it returns.
+/// be idle. `setup` and `constants` must come from model_file_mode() of the
+/// plan's request (with IR a toggle mode: constants.ir_pixel_gain set). Lines
+/// go to `sink` as they arrive (`raw` gets the unprocessed blocks if set). At
+/// the end the lamp is switched off and the GPIO state of before the call
+/// restored, also when an exception leaves the function. After a successful
+/// scan it waits until the holder is home again (wait_for_holder_home()), so
+/// the motor is idle when it returns.
 ///
 /// Throws std::invalid_argument for an unsupported plan or constants of the
 /// other mode, ProtocolError on

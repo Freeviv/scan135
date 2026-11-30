@@ -370,11 +370,36 @@ gives nearly the same values as the recorded session.
   6000 R,G,B,IR lines, 68 s including calibration and the return home. Silver blocks IR, so the IR image shows the
   pictures too: visible and IR profiles correlate best at 0 lines shift (peak 0.05 lines), so exposure order and
   alignment are right. The holder head comes out brighter in IR than in the visible image.
+- **Other modes (600–3600 dpi, positive/negative, with/without IR; derived 2026-11-30 from recording01–05)**: every
+  capture has the same seven reads with the same register blocks as at 600 dpi; only these values change:
+  - probes and gain read: LINCNT = exposures, 0x28..0x2A = `line_length(dpi, IR, 512 or 5184 px)` (the scan
+    formula with the read's width; the divisor follows the **scan** resolution), 0x2B = 03 / 1F (newer driver;
+    recording01 had 01 / 04). DPISET 1200 and the window stay as at 600 dpi.
+  - dark and white reads: DPISET, ENDPIXEL and width **of the scan** (negative: 876 px at 600 dpi), LINCNT
+    128 × exposures, 0x28..0x2A = the scan's line length, 0x1D = 0 up to 1800 / 1 at 2400–3600 dpi (the scan itself
+    has 0 there), 0x2B white 07/0D/13/1F/1F and dark 01/0B/10/1F/1F (600/1200/1800/2400/3600; the dark value differs
+    between sessions of the same mode, e.g. 06 or 01 at 600 dpi), white acceleration 0xA4/A5 = 0xAA/AB = 0B up to
+    1800 dpi, 04 above.
+  - model file section: 600 → `600`, 1200/1800 → `1200`, 2400/3600 → `3600` (`Positive`, `Negative`, `*Toggle`);
+    the recorded setups equal these sections exactly. Negative film has the same calibration constants as positive.
+  - Fed with the reads of recording05 (1200 dpi), recording03 (negative 600 dpi) and the recording02 sweep (2400 dpi
+    IR, two tables), the shading formulas give **byte-identical tables** (21 064 / 10 672 / 2 × 63 192 bytes).
+  - AFE: offsets ±1 as before, but the gain code is **one too high in 2 of 12 channels** (1200 dpi R: 42 vs 41,
+    negative G: 27 vs 26). No single statistic of the gain read fits all 12 recorded codes (best: 10/12, the p95
+    rule among them); ±1 code ≈ 1.3 % gain, which the shading corrects.
+  - Bulk blocks of the scan: as many lines as fit into 512 KiB (even with IR): 101/100 (600), 99/98 (negative 600),
+    50 (1200), 33 (1800), 16 (2400/3600).
+  - **Hardware (2026-11-30)**: `calibrate` at 600 dpi (re-check with the new probe/gain 0x2B), 1200 dpi, negative
+    600 dpi and 2400 dpi with IR: check reads with half gains 40 900 / 41 920 / 43 770 (no IR) and 45 030 visible /
+    30 660 IR at 2400 dpi, spread 0.1–0.2 % in every mode. Scans of a black-and-white negative (strip holder):
+    `--negative` 600 dpi whole holder (876 px, 44 s with calibration and return) and `--dpi 2400 --negative`, 1 inch
+    (2416 raw lines, 3504 px after scaling 5256 → 3504, 16 s). The code-hole edges of the holder head lie at exactly
+    4× the 600 dpi positions (927/231.5, 1576/394.5, 2241/559.5, 2900/725), so the 2400 dpi scaling is right.
 - **Hardware (2026-11-29, no holder)**: gains 41/27/34, offsets −19/−17/−21, pedestals −1/8/1 and 10/24/14, dark
   522/600/565, white 51 915/51 992/52 046 with 4–5 % spread; a check read with half the shading gains gives
   40 904/41 913/43 774 (expected PIXELGAIN/2 = 40 960/41 984/43 776) with **0.1 % spread**. Lamp on ≈ 2.8 s.
 
-## Scan (600 dpi colour, no IR; IR see Calibration) → `device::scan()`, `scan135ctl scan [--ir]`
+## Scan (600 dpi colour, no IR; IR and other modes see Calibration) → `device::scan()`, `scan135ctl scan`
 Sequence after the calibration, lamp still on (recording01/full_size_no_ir): `plan_scan()` registers (geometry,
 LINCNT, 0x28..0x2B, FEEDL, acceleration, segment table), slope tables 3/4 = fast table (ends at 751) and 0..2 = scan
 table, 0x03 = 0x30, the recorded static block (`scan_static_registers()`: 0x01 = 22, 0x02 = 30, 0x04 = 42,

@@ -3,6 +3,8 @@
 #include "calibration_internal.hpp"
 #include "scan135/device/power_on.hpp"
 #include "scan135/error.hpp"
+#include "scan135/genesys/scan_geometry.hpp"
+#include "scan135/genesys/scan_plan.hpp"
 #include "scan135/util/text.hpp"
 
 #include <algorithm>
@@ -20,7 +22,9 @@ using genesys::RegisterWrite;
 using std::chrono::milliseconds;
 
 // --- register blocks recorded for 600 dpi colour without IR ----------------------
-// (recording01/full_size_no_ir, Windows driver, in the order it wrote them)
+// (recording01/full_size_no_ir, Windows driver, in the order it wrote them).
+// They are templates: mode_blocks() replaces the values that depend on the
+// mode (resolution, window, line count, line length, 0x2B, acceleration).
 
 constexpr std::string_view kSegmentBlock =
     "0d0=0a 0d1=0a 0d2=0a 0e0=00 0e1=68 0e2=0b 0e3=00 0e4=0b 0e5=01 0e6=15 0e7=99 0e8=15 0e9=9a 0ea=20 0eb=32 "
@@ -80,8 +84,8 @@ constexpr std::string_view kToggleWhiteReadBlock =
     "085=00 086=14 087=63 02c=00 02d=c8 002=00 0a2=00 0a3=00 01d=00 0ac=00 0ad=01 00d=07 01c=00 0a4=00 0a5=0b "
     "0aa=00 0ab=0b 028=00 029=2b 02a=0f 02b=07 025=00 026=01 027=00";
 
-/// The register blocks of one mode.
-struct ReadBlocks {
+/// The recorded register blocks (templates) of one exposure mode.
+struct BlockTemplates {
     std::string_view segments;
     std::string_view offset;
     std::string_view gain;
@@ -90,13 +94,34 @@ struct ReadBlocks {
     std::string_view white;
 };
 
-constexpr ReadBlocks kNoIrBlocks{kSegmentBlock,         kOffsetReadBlock, kGainReadBlock,
-                                 kOffsetReadAgainBlock, kDarkReadBlock,   kWhiteReadBlock};
-constexpr ReadBlocks kToggleBlocks{kToggleSegmentBlock,   kToggleOffsetReadBlock, kToggleGainReadBlock,
-                                   kOffsetReadAgainBlock, kToggleDarkReadBlock,   kToggleWhiteReadBlock};
+constexpr BlockTemplates kNoIrBlocks{kSegmentBlock,         kOffsetReadBlock, kGainReadBlock,
+                                     kOffsetReadAgainBlock, kDarkReadBlock,   kWhiteReadBlock};
+constexpr BlockTemplates kToggleBlocks{kToggleSegmentBlock,   kToggleOffsetReadBlock, kToggleGainReadBlock,
+                                       kOffsetReadAgainBlock, kToggleDarkReadBlock,   kToggleWhiteReadBlock};
 
 constexpr std::size_t kOffsetReadWidth = 512;
 constexpr std::size_t kGainReadWidth = 5184;
+
+/// Values of the shading reads that are recorded per resolution, not computed
+/// (recording01..05; positive and negative alike). 0x2B of the dark read even
+/// differs between sessions of the same mode; one recorded value is used.
+struct ShadingReadValues {
+    unsigned dpi;
+    std::uint8_t reg_0x1d;     ///< 0 binned, 1 at 2400/3600 dpi
+    std::uint8_t dark_0x2b;    ///< without IR
+    std::uint8_t dark_0x2b_ir; ///< with IR
+    std::uint8_t white_0x2b;
+    std::uint8_t white_acceleration; ///< 0xA4/A5 and 0xAA/AB of the white read
+};
+constexpr std::array<ShadingReadValues, 5> kShadingReadValues{{{600, 0, 0x01, 0x06, 0x07, 0x0B},
+                                                               {1200, 0, 0x0B, 0x0B, 0x0D, 0x0B},
+                                                               {1800, 0, 0x10, 0x10, 0x13, 0x0B},
+                                                               {2400, 1, 0x1F, 0x1F, 0x1F, 0x04},
+                                                               {3600, 1, 0x1F, 0x1F, 0x1F, 0x04}}};
+// 0x2B of the probe and gain reads (newer driver, recording03..05; the same at
+// every resolution).
+constexpr std::uint8_t kProbe0x2b = 0x03;
+constexpr std::uint8_t kGain0x2b = 0x1F;
 
 // Registers and values used around the reads.
 constexpr std::uint16_t kRegScanControl = 0x01; // bit0 SCAN, bit1 shading area?, bit5 shading
@@ -210,14 +235,15 @@ void wait_until(genesys::Protocol& protocol, std::uint16_t address, std::uint8_t
 /// One acquisition: [segment registers], [the read's block], start, wait for
 /// data, read, stop. The caller writes the AFE values before. Like the Windows
 /// driver, repeated probe reads only change the AFE (empty block, no segments).
-std::vector<std::uint16_t> acquire(genesys::Protocol& protocol, std::string_view segments, std::string_view block,
-                                   std::size_t bytes, bool shading, const MotionTiming& timing)
+std::vector<std::uint16_t> acquire(genesys::Protocol& protocol, const std::vector<RegisterWrite>& segments,
+                                   const std::vector<RegisterWrite>& block, std::size_t bytes, bool shading,
+                                   const MotionTiming& timing)
 {
     if (!segments.empty()) {
-        protocol.write_registers(parse_block(segments));
+        protocol.write_registers(segments);
     }
     if (!block.empty()) {
-        protocol.write_registers(parse_block(block));
+        protocol.write_registers(block);
     }
     protocol.write_register(kRegClear, kClearAll);
     const std::uint8_t idle = shading ? kScanIdleShading : kScanIdle;
@@ -299,6 +325,94 @@ void finish(genesys::Protocol& protocol, const GpioSnapshot& gpio)
     }
 }
 
+/// `block` with the values of the given registers replaced. Every register
+/// must occur in the block (catches template mistakes).
+std::vector<RegisterWrite> with_values(std::string_view block, const std::vector<RegisterWrite>& values)
+{
+    std::vector<RegisterWrite> writes = parse_block(block);
+    for (const auto& value : values) {
+        const auto it = std::find_if(writes.begin(), writes.end(),
+                                     [&value](const RegisterWrite& w) { return w.address == value.address; });
+        if (it == writes.end()) {
+            throw std::logic_error("calibration block has no register " + util::to_hex(value.address, 3));
+        }
+        it->value = value.value;
+    }
+    return writes;
+}
+
+void append_big_endian(std::vector<RegisterWrite>& out, std::uint16_t first, std::uint32_t value, unsigned bytes)
+{
+    for (unsigned i = 0; i < bytes; ++i) {
+        const unsigned shift = 8U * (bytes - 1 - i);
+        out.push_back({static_cast<std::uint16_t>(first + i), static_cast<std::uint8_t>((value >> shift) & 0xFFU)});
+    }
+}
+
+/// The register blocks of the reads of one mode.
+struct ModeBlocks {
+    std::vector<RegisterWrite> segments;
+    std::vector<RegisterWrite> offset;
+    std::vector<RegisterWrite> gain;
+    std::vector<RegisterWrite> offset_again;
+    std::vector<RegisterWrite> dark;
+    std::vector<RegisterWrite> white;
+    std::size_t shading_width{}; ///< pixels of the shading reads = of the scan
+};
+
+/// Line count, line length and 0x2B of a read.
+std::vector<RegisterWrite> line_values(std::uint32_t lines, std::uint32_t length, std::uint8_t reg_0x2b)
+{
+    std::vector<RegisterWrite> values;
+    append_big_endian(values, 0x25, lines, 3);
+    append_big_endian(values, 0x28, length, 3);
+    values.push_back({0x2B, reg_0x2b});
+    return values;
+}
+
+ModeBlocks mode_blocks(const genesys::ScanRequest& mode)
+{
+    const auto* entry = std::find_if(kShadingReadValues.begin(), kShadingReadValues.end(),
+                                     [&mode](const ShadingReadValues& v) { return v.dpi == mode.dpi; });
+    if (entry == kShadingReadValues.end()) {
+        throw std::invalid_argument("calibration: unsupported resolution " + std::to_string(mode.dpi) + " dpi");
+    }
+    if (mode.dpi == 3600 && !mode.infrared) { // NOLINT(readability-magic-numbers): see plan_scan()
+        throw std::invalid_argument("calibration: 3600 dpi without IR has not been captured yet");
+    }
+    const bool ir = mode.infrared;
+    const BlockTemplates& t = ir ? kToggleBlocks : kNoIrBlocks;
+    const std::uint32_t exposures = ir ? 2 : 1;
+    const genesys::ScanGeometry geometry = genesys::scan_geometry(mode.dpi, mode.film);
+
+    ModeBlocks blocks;
+    blocks.shading_width = geometry.transfer_pixels;
+    blocks.segments = parse_block(t.segments);
+    blocks.offset =
+        with_values(t.offset, line_values(exposures, genesys::line_length(mode.dpi, ir, kOffsetReadWidth), kProbe0x2b));
+    blocks.gain =
+        with_values(t.gain, line_values(exposures, genesys::line_length(mode.dpi, ir, kGainReadWidth), kGain0x2b));
+    blocks.offset_again = parse_block(t.offset_again);
+
+    std::vector<RegisterWrite> window;
+    append_big_endian(window, 0x2C, geometry.dpiset, 2);
+    append_big_endian(window, 0x85, geometry.end_pixel, 3);
+    window.push_back({0x1D, entry->reg_0x1d});
+    const auto shading_values = [&](std::uint8_t reg_0x2b) {
+        std::vector<RegisterWrite> values = window;
+        const auto lines = line_values(static_cast<std::uint32_t>(kShadingLines * exposures),
+                                       genesys::line_length(mode.dpi, ir, geometry.transfer_pixels), reg_0x2b);
+        values.insert(values.end(), lines.begin(), lines.end());
+        return values;
+    };
+    blocks.dark = with_values(t.dark, shading_values(ir ? entry->dark_0x2b_ir : entry->dark_0x2b));
+    auto white = shading_values(entry->white_0x2b);
+    append_big_endian(white, 0xA4, entry->white_acceleration, 2);
+    append_big_endian(white, 0xAA, entry->white_acceleration, 2);
+    blocks.white = with_values(t.white, white);
+    return blocks;
+}
+
 void set_gpio_output_bits(genesys::Protocol& protocol, std::uint8_t bits, bool set)
 {
     const std::uint8_t now = protocol.read_register(kRegGpioOutputs);
@@ -333,11 +447,11 @@ ShadingTables halved(const ShadingTables& tables)
 }
 
 CalibrationResult run(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
-                      const CalibrationConstants& k, const MotionTiming& timing)
+                      const CalibrationConstants& k, const ModeBlocks& blocks, const MotionTiming& timing)
 {
     CalibrationResult result;
     const bool toggle = k.ir_pixel_gain.has_value();
-    const ReadBlocks& blocks = toggle ? kToggleBlocks : kNoIrBlocks;
+    const std::size_t width = blocks.shading_width;
     // Toggle reads hold two lines per line: IR exposure first, then visible.
     const std::size_t exposures = toggle ? 2 : 1;
     const std::size_t visible = exposures - 1;
@@ -358,16 +472,16 @@ CalibrationResult run(genesys::Protocol& protocol, const std::vector<RegisterWri
     write_afe_offsets(protocol, all_channels(calib::kProbeOffsetLow));
     set_gpio_output_bits(protocol, kLoaderGpioBit, false);
 
-    const auto probe_offsets = [&](bool segments, std::string_view block, std::array<int, calib::kChannels>& zero,
-                                   calib::ChannelValues* slopes) {
+    const std::vector<RegisterWrite> no_writes;
+    const auto probe_offsets = [&](bool segments, const std::vector<RegisterWrite>& block,
+                                   std::array<int, calib::kChannels>& zero, calib::ChannelValues* slopes) {
         std::array<calib::ChannelValues, 2> black{};
         const std::array<int, 2> probes{calib::kProbeOffsetLow, calib::kProbeOffsetHigh};
         for (std::size_t p = 0; p < probes.size(); ++p) {
             write_afe_offsets(protocol, all_channels(probes[p]));
             const bool first = p == 0;
-            const auto samples =
-                acquire(protocol, first && segments ? blocks.segments : std::string_view{},
-                        first ? block : std::string_view{}, kOffsetReadWidth * 6 * exposures, false, timing);
+            const auto samples = acquire(protocol, first && segments ? blocks.segments : no_writes,
+                                         first ? block : no_writes, kOffsetReadWidth * 6 * exposures, false, timing);
             for (std::size_t c = 0; c < calib::kChannels; ++c) {
                 black[p][c] = calib::optical_black(calib::channel_of_line(samples, kOffsetReadWidth, visible, c),
                                                    k.optical_black_first, k.optical_black_last);
@@ -416,9 +530,9 @@ CalibrationResult run(genesys::Protocol& protocol, const std::vector<RegisterWri
     }
     timing.sleep(kLampCoolDown);
     write_afe_offsets(protocol, result.dark_offsets);
-    const std::size_t shading_bytes = kShadingWidth * kShadingLines * 6 * exposures;
+    const std::size_t shading_bytes = width * kShadingLines * 6 * exposures;
     const auto means = [&](const std::vector<std::uint16_t>& samples, std::size_t exposure) {
-        return calib::trimmed_means(calib::exposure_lines(samples, kShadingWidth, exposures, exposure), kShadingWidth);
+        return calib::trimmed_means(calib::exposure_lines(samples, width, exposures, exposure), width);
     };
     const auto dark_samples = acquire(protocol, blocks.segments, blocks.dark, shading_bytes, false, timing);
     const auto dark_table = [](const std::vector<std::uint16_t>& darks) {
@@ -479,6 +593,15 @@ CalibrationResult run(genesys::Protocol& protocol, const std::vector<RegisterWri
     return result;
 }
 
+ModeBlocks checked_blocks(const CalibrationConstants& constants, const genesys::ScanRequest& mode)
+{
+    if (constants.ir_pixel_gain.has_value() != mode.infrared) {
+        throw std::invalid_argument(mode.infrared ? "calibration: IR needs the constants of a toggle mode"
+                                                  : "calibration: toggle mode constants for a mode without IR");
+    }
+    return mode_blocks(mode);
+}
+
 } // namespace
 
 namespace detail {
@@ -494,9 +617,10 @@ void finish_session(genesys::Protocol& protocol, const GpioSnapshot& gpio)
 }
 
 CalibrationResult run_calibration(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
-                                  const CalibrationConstants& constants, const MotionTiming& timing)
+                                  const CalibrationConstants& constants, const genesys::ScanRequest& mode,
+                                  const MotionTiming& timing)
 {
-    return run(protocol, setup, constants, timing);
+    return run(protocol, setup, constants, checked_blocks(constants, mode), timing);
 }
 
 void wait_for(genesys::Protocol& protocol, std::uint16_t address, std::uint8_t mask, bool set,
@@ -566,8 +690,10 @@ std::vector<RegisterWrite> calibration_setup_registers(const config::Settings& m
 }
 
 CalibrationResult calibrate(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
-                            const CalibrationConstants& constants, const MotionTiming& timing)
+                            const CalibrationConstants& constants, const genesys::ScanRequest& mode,
+                            const MotionTiming& timing)
 {
+    const ModeBlocks blocks = checked_blocks(constants, mode); // before touching the device
     const std::uint8_t status = protocol.read_register(kRegStatus);
     if ((status & kStatusPowerBit) == 0) {
         throw ProtocolError("scanner is not initialised (run the power-on sequence first)");
@@ -577,7 +703,7 @@ CalibrationResult calibrate(genesys::Protocol& protocol, const std::vector<Regis
     }
     const GpioSnapshot gpio = save_gpio(protocol);
     try {
-        CalibrationResult result = run(protocol, setup, constants, timing);
+        CalibrationResult result = run(protocol, setup, constants, blocks, timing);
         finish(protocol, gpio);
         return result;
     }
