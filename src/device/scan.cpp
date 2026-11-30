@@ -1,0 +1,149 @@
+#include "scan135/device/scan.hpp"
+
+#include "calibration_internal.hpp"
+#include "scan135/device/holder.hpp"
+#include "scan135/device/power_on.hpp"
+#include "scan135/error.hpp"
+#include "scan135/image/line_aligner.hpp"
+
+#include <algorithm>
+#include <stdexcept>
+
+namespace scan135::device {
+
+namespace {
+
+using genesys::RegisterWrite;
+
+constexpr unsigned kSupportedDpi = 600;
+constexpr std::uint16_t kRegScanControl = 0x01;
+constexpr std::uint8_t kScanWithShading = 0x23; // SCAN | shading
+constexpr std::uint16_t kRegLamp = 0x03;
+constexpr std::uint8_t kLampOn = 0x30;
+constexpr std::uint16_t kRegStart = 0x0F;
+constexpr std::uint8_t kStartValue = 0x01;
+constexpr std::uint8_t kStatusBufferEmptyBit = 0x40;
+
+constexpr unsigned kScanTables = 3;     // slope tables 0..2: the scan move
+constexpr unsigned kFastTableFirst = 3; // tables 3 and 4: fast moves around the scan
+constexpr unsigned kFastTableSecond = 4;
+
+void check_plan(const genesys::ScanPlan& plan)
+{
+    if (plan.request.dpi != kSupportedDpi || plan.request.infrared ||
+        plan.request.film != genesys::FilmMode::Positive) {
+        throw std::invalid_argument("scan: only 600 dpi positive colour without IR is supported so far");
+    }
+    if (plan.stream_lines == 0 || plan.exposures != 1) {
+        throw std::invalid_argument("scan: the plan has no lines");
+    }
+}
+
+void upload_slope_tables(genesys::Protocol& protocol, const genesys::ScanPlan& plan)
+{
+    const usb::Bytes fast = genesys::slope_table_bytes(genesys::fast_move_slope_table());
+    protocol.ahb_write(genesys::slope_table_address(kFastTableFirst), fast);
+    protocol.ahb_write(genesys::slope_table_address(kFastTableSecond), fast);
+    const usb::Bytes scan = genesys::slope_table_bytes(plan.slope);
+    for (unsigned table = 0; table < kScanTables; ++table) {
+        protocol.ahb_write(genesys::slope_table_address(table), scan);
+    }
+}
+
+std::pair<std::size_t, std::size_t> read_image(genesys::Protocol& protocol, const genesys::ScanPlan& plan,
+                                               const MotionTiming& timing, const LineSink& sink, const RawSink& raw)
+{
+    const std::size_t pixels = plan.geometry.transfer_pixels;
+    const std::size_t line_bytes = plan.geometry.transfer_line_bytes();
+    image::LineAligner aligner(pixels, plan.delays);
+    detail::wait_for(protocol, kRegStatus, kStatusBufferEmptyBit, false, timing, "the first image data");
+
+    std::size_t raw_lines = 0;
+    std::size_t output_lines = 0;
+    while (raw_lines < plan.stream_lines) {
+        const std::size_t lines = std::min(kLinesPerBlock, plan.stream_lines - raw_lines);
+        const auto kind = raw_lines == 0 ? genesys::BulkKind::ScanStart : genesys::BulkKind::Read;
+        const usb::Bytes block = protocol.bulk_read(lines * line_bytes, kind);
+        if (raw) {
+            raw(block);
+        }
+        const std::vector<std::uint16_t> samples = calib::decode_samples(block);
+        const std::size_t per_line = pixels * calib::kChannels;
+        for (std::size_t line = 0; line < lines; ++line) {
+            const auto first = samples.begin() + static_cast<std::ptrdiff_t>(line * per_line);
+            auto aligned = aligner.push(image::Line(first, first + static_cast<std::ptrdiff_t>(per_line)));
+            if (aligned) {
+                sink(*aligned);
+                ++output_lines;
+            }
+        }
+        raw_lines += lines;
+    }
+    return {raw_lines, output_lines};
+}
+
+} // namespace
+
+std::vector<RegisterWrite> scan_static_registers()
+{
+    return {{0x01, 0x22}, {0x04, 0x42}, {0x05, 0x40}, {0xA6, 0x00}, {0xA7, 0x00}, {0xA8, 0x00}, {0xA9, 0x00},
+            {0x7D, 0x00}, {0x7E, 0x36}, {0x7F, 0xB0}, {0x80, 0x00}, {0x81, 0x23}, {0x1C, 0x00}, {0x02, 0x30},
+            {0x8A, 0x00}, {0x8B, 0x00}, {0x8C, 0x00}, {0x8D, 0x00}, {0x8E, 0x00}, {0x8F, 0x00}, {0x90, 0x00},
+            {0x91, 0x2A}, {0x92, 0xF8}, {0xAE, 0x00}, {0xAF, 0xFF}, {0xAC, 0x00}, {0xAD, 0x01}, {0x0D, 0x07}};
+}
+
+ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
+                const CalibrationConstants& constants, const genesys::ScanPlan& plan, const MotionTiming& timing,
+                const LineSink& sink, const RawSink& raw)
+{
+    check_plan(plan);
+    if (!sink) {
+        throw std::invalid_argument("scan: no line sink");
+    }
+    if (!holder_present(protocol)) {
+        throw ProtocolError("scan: no film holder inside (load one first)");
+    }
+    const std::uint8_t status = protocol.read_register(kRegStatus);
+    if ((status & kStatusPowerBit) == 0) {
+        throw ProtocolError("scanner is not initialised (run the power-on sequence first)");
+    }
+    if ((status & kStatusMotorEnabled) != 0) {
+        throw ProtocolError("motor is running");
+    }
+
+    const detail::GpioSnapshot gpio = detail::save_gpio_state(protocol);
+    try {
+        ScanReport report;
+        report.calibration = detail::run_calibration(protocol, setup, constants, timing);
+
+        protocol.write_registers(plan.registers());
+        upload_slope_tables(protocol, plan);
+        protocol.write_register(kRegLamp, kLampOn);
+        protocol.write_registers(scan_static_registers());
+        protocol.write_register(kRegScanControl, kScanWithShading);
+        protocol.write_register(kRegStart, kStartValue);
+
+        const auto [raw_lines, output_lines] = read_image(protocol, plan, timing, sink, raw);
+        report.raw_lines = raw_lines;
+        report.output_lines = output_lines;
+        protocol.end_scan();
+        report.status_after = protocol.read_register(kRegStatus);
+        detail::finish_session(protocol, gpio);
+        return report;
+    }
+    catch (...) {
+        try {
+            protocol.end_scan();
+        }
+        catch (...) { // NOLINT(bugprone-empty-catch): report the original error
+        }
+        try {
+            detail::finish_session(protocol, gpio);
+        }
+        catch (...) { // NOLINT(bugprone-empty-catch): report the original error
+        }
+        throw;
+    }
+}
+
+} // namespace scan135::device

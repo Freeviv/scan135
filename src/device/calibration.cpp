@@ -1,5 +1,6 @@
 #include "scan135/device/calibration.hpp"
 
+#include "calibration_internal.hpp"
 #include "scan135/device/power_on.hpp"
 #include "scan135/error.hpp"
 #include "scan135/util/text.hpp"
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 namespace scan135::device {
 
@@ -218,7 +220,8 @@ std::int64_t first_value(const config::Settings& mode, std::string_view name, st
 /// GPIO registers the mode setup changes; restored afterwards, because in the
 /// scan configuration 0x101 bit 3 no longer reports the slot entrance.
 constexpr std::array<std::uint16_t, 4> kGpioRegisters{0x3A, 0x36, 0x33, 0x32};
-using GpioSnapshot = std::array<std::uint8_t, kGpioRegisters.size()>;
+using GpioSnapshot = detail::GpioSnapshot;
+static_assert(kGpioRegisters.size() == std::tuple_size_v<GpioSnapshot>);
 
 GpioSnapshot save_gpio(genesys::Protocol& protocol)
 {
@@ -355,6 +358,32 @@ CalibrationResult run(genesys::Protocol& protocol, const std::vector<RegisterWri
 }
 
 } // namespace
+
+namespace detail {
+
+GpioSnapshot save_gpio_state(genesys::Protocol& protocol)
+{
+    return save_gpio(protocol);
+}
+
+void finish_session(genesys::Protocol& protocol, const GpioSnapshot& gpio)
+{
+    finish(protocol, gpio);
+}
+
+CalibrationResult run_calibration(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
+                                  const CalibrationConstants& constants, const MotionTiming& timing)
+{
+    return run(protocol, setup, constants, timing);
+}
+
+void wait_for(genesys::Protocol& protocol, std::uint16_t address, std::uint8_t mask, bool set,
+              const MotionTiming& timing, const char* what)
+{
+    wait_until(protocol, address, mask, set, timing, what);
+}
+
+} // namespace detail
 
 CalibrationConstants calibration_constants(const config::Settings& mode)
 {

@@ -18,7 +18,8 @@ add_library(scan135_core
     device/holder.cpp
     device/events.cpp
     device/calibration_math.cpp
-    device/calibration.cpp)
+    device/calibration.cpp
+    device/scan.cpp)
 add_library(scan135::core ALIAS scan135_core)
 
 target_include_directories(scan135_core PUBLIC

@@ -15,3 +15,6 @@ __pycache__/
 
 # Local Claude Code settings
 /.claude/
+
+# Scans made with scan135ctl
+/scans/

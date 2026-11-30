@@ -12,13 +12,17 @@
 //                                          pushed in, so normally use load
 //   scan135ctl watch [seconds]             print events and holder sensor changes (read-only)
 //   scan135ctl calibrate <ini>             calibrate for 600 dpi colour (lamp on ~3 s, no motor)
+//   scan135ctl scan <ini> <out.ppm> [lines]
+//                                          calibrate and scan 600 dpi colour (moves the holder);
+//                                          writes a 16-bit PPM and the raw stream as <out>.raw
 //   scan135ctl eject                       push the film holder out (moves the motor)
 //
-// init, load, feed, eject and calibrate change the device state; everything else only reads.
+// init, load, feed, eject, calibrate and scan change the device state; everything else only reads.
 
 #include "scan135/config/device_config.hpp"
 #include "scan135/device/calibration.hpp"
 #include "scan135/device/events.hpp"
+#include "scan135/device/scan.hpp"
 #include "scan135/device/holder.hpp"
 #include "scan135/device/power_on.hpp"
 #include "scan135/device_ids.hpp"
@@ -33,6 +37,7 @@
 #include <array>
 #include <cstdint>
 #include <exception>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -58,6 +63,7 @@ void print_usage()
                  "  scan135ctl feed\n"
                  "  scan135ctl watch [seconds, default 60]\n"
                  "  scan135ctl calibrate <model.ini>\n"
+                 "  scan135ctl scan <model.ini> <out.ppm> [lines at 600 dpi, default 6000 = 10 inches]\n"
                  "  scan135ctl eject\n";
 }
 
@@ -306,6 +312,59 @@ int cmd_calibrate(const std::string& ini_path)
     return kExitOk;
 }
 
+int cmd_scan(const std::string& ini_path, const std::string& out_path, std::string_view lines_text)
+{
+    using namespace scan135::config;
+    namespace dev = scan135::device;
+    const auto lines = scan135::util::parse_unsigned(lines_text, 10, 6000);
+    if (!lines || *lines == 0) {
+        throw std::invalid_argument("invalid line count (1..6000): " + std::string(lines_text));
+    }
+    const DeviceConfig config(RegistryIni::load(ini_path), scan135::kPlustekVendorId,
+                              scan135::kOpticFilm135iProductId);
+    const Settings mode = config.resolve("Positive/Color/600");
+    const auto constants = dev::calibration_constants(mode);
+    const auto setup = dev::calibration_setup_registers(mode);
+    const auto plan = scan135::genesys::plan_scan({600, scan135::genesys::FilmMode::Positive, false, *lines});
+
+    std::ofstream image(out_path, std::ios::binary);
+    std::ofstream raw(out_path + ".raw", std::ios::binary);
+    if (!image || !raw) {
+        throw std::runtime_error("cannot write " + out_path + " or " + out_path + ".raw");
+    }
+    image.exceptions(std::ios::badbit | std::ios::failbit);
+    raw.exceptions(std::ios::badbit | std::ios::failbit);
+    image << "P6\n" << plan.geometry.transfer_pixels << ' ' << *lines << "\n65535\n";
+
+    std::vector<char> row;
+    const dev::LineSink sink = [&](const std::vector<std::uint16_t>& line) {
+        row.resize(line.size() * 2);
+        for (std::size_t i = 0; i < line.size(); ++i) {  // PPM samples are big-endian
+            row[2 * i] = static_cast<char>(line[i] >> 8U);
+            row[(2 * i) + 1] = static_cast<char>(line[i] & 0xFFU);
+        }
+        image.write(row.data(), static_cast<std::streamsize>(row.size()));
+    };
+    const dev::RawSink raw_sink = [&raw](const scan135::usb::Bytes& block) {
+        raw.write(reinterpret_cast<const char*>(block.data()),  // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
+                  static_cast<std::streamsize>(block.size()));
+    };
+
+    const auto transport =
+        scan135::usb::LibusbTransport::open(scan135::kPlustekVendorId, scan135::kOpticFilm135iProductId);
+    scan135::genesys::Protocol protocol(*transport);
+    std::cout << "calibrating and scanning " << *lines << " lines at 600 dpi (" << plan.stream_lines
+              << " raw lines, " << plan.stream_bytes() / 1024 << " KiB)" << '\n' << std::flush;
+    const auto report = dev::scan(protocol, setup, constants, plan, dev::default_motion_timing(), sink, raw_sink);
+    std::cout << "gain codes " << triple(report.calibration.gain_codes) << ", scan offsets "
+              << triple(report.calibration.scan_offsets) << '\n'
+              << "read " << report.raw_lines << " raw lines, wrote " << report.output_lines << " lines to " << out_path
+              << " (" << plan.geometry.transfer_pixels << " px wide, not mirrored), raw stream to " << out_path
+              << ".raw\n"
+              << "status after the scan: " << hex(report.status_after, 2) << '\n';
+    return kExitOk;
+}
+
 int run(const std::vector<std::string>& args)
 {
     if (args.empty()) {
@@ -327,6 +386,9 @@ int run(const std::vector<std::string>& args)
     }
     if (command == "load" && (args.size() == 1 || args.size() == 2)) {
         return cmd_load(args.size() == 2 ? std::string_view(args[1]) : std::string_view("60"));
+    }
+    if (command == "scan" && (args.size() == 3 || args.size() == 4)) {
+        return cmd_scan(args[1], args[2], args.size() == 4 ? std::string_view(args[3]) : std::string_view("6000"));
     }
     if (command == "calibrate" && args.size() == 2) {
         return cmd_calibrate(args[1]);

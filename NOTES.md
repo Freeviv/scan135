@@ -356,6 +356,20 @@ gives the driver's AFE gains exactly, its offsets within ±1 and a **byte-identi
   522/600/565, white 51 915/51 992/52 046 with 4–5 % spread; a check read with half the shading gains gives
   40 904/41 913/43 774 (expected PIXELGAIN/2 = 40 960/41 984/43 776) with **0.1 % spread**. Lamp on ≈ 2.8 s.
 
+## Scan (600 dpi colour, no IR) → `device::scan()`, `scan135ctl scan`
+Sequence after the calibration, lamp still on (recording01/full_size_no_ir): `plan_scan()` registers (geometry,
+LINCNT, 0x28..0x2B, FEEDL, acceleration, segment table), slope tables 3/4 = fast table (ends at 751) and 0..2 = scan
+table, 0x03 = 0x30, the recorded static block (`scan_static_registers()`: 0x01 = 22, 0x02 = 30, 0x04 = 42,
+0x05 = 40, 0x7D..0x81, 0x8A..0x92, 0xAC..0xAF, 0x0D = 07, …), 0x01 = 0x23, 0x0F = 01, wait for BUFEMPTY to clear, then
+read blocks of 101 lines (first header wIndex 8) without further polling, `8D` end-scan, lamp off, GPIO restored.
+The driver also dumps all registers before starting; that read is skipped.
+- **First scan on the hardware (2026-11-30)**: empty slide holder, `scan135ctl load` then `scan`, 6000 lines (10 in).
+  All 6004 programmed lines arrived (plan_scan's "read everything" policy works; the Windows driver stops one block
+  early), 25 s including the calibration, status 0xD5 afterwards as recorded. The image shows the holder head with
+  its single code hole and the four slide windows. **Colour alignment verified**: the window edges cross 50 % in R, G
+  and B within 0.1 line. Open windows clip at 65535 (by design, see Calibration), the black frame reads ~700–800.
+  The holder passes through the scanner and comes out at the back (user), so the scan needs ~25 cm free behind it.
+
 ## Per-model config: `Scanapi_07b3_1436.ini` (gold mine — reuse at runtime)
 - `"0"=hex:` default ASIC register table (reg,val pairs); `"114"`,`"115"` etc. = individual regs;
   `"3b"=hex:00,01` = multi-byte reg (big-endian from that address); `"32.20"=hex:20` = reg 0x32, mask 0x20.

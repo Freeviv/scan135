@@ -1,0 +1,180 @@
+#include "fake_scanner.hpp"
+#include "scan135/device/power_on.hpp"
+#include "scan135/device/scan.hpp"
+#include "scan135/error.hpp"
+
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace scan135::device {
+namespace {
+
+using test::FakeScanner;
+using ::testing::Contains;
+using ::testing::Not;
+
+usb::Bytes image(std::size_t width, std::size_t lines,
+                 const std::function<std::uint16_t(std::size_t, std::size_t, std::size_t)>& value)
+{
+    usb::Bytes out;
+    out.reserve(width * lines * 6);
+    for (std::size_t line = 0; line < lines; ++line) {
+        for (std::size_t x = 0; x < width; ++x) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                const std::uint16_t v = value(x, c, line);
+                out.push_back(static_cast<std::uint8_t>(v & 0xFFU));
+                out.push_back(static_cast<std::uint8_t>(v >> 8U));
+            }
+        }
+    }
+    return out;
+}
+
+usb::Bytes probe(std::uint16_t black)
+{
+    return image(512, 1,
+                 [black](std::size_t x, std::size_t, std::size_t) { return x < 31 ? black : std::uint16_t{25000}; });
+}
+
+class ScanTest : public ::testing::Test {
+protected:
+    FakeScanner scanner;
+    genesys::Protocol protocol{scanner};
+    MotionTiming timing;
+    CalibrationConstants constants;
+    std::vector<genesys::RegisterWrite> setup{{0x01, 0x22}};
+    genesys::ScanPlan plan = genesys::plan_scan({600, genesys::FilmMode::Positive, false, 200});
+    std::vector<std::vector<std::uint16_t>> lines;
+    LineSink sink = [this](const std::vector<std::uint16_t>& line) { lines.push_back(line); };
+
+    void SetUp() override
+    {
+        timing.sleep = [](std::chrono::milliseconds) {};
+        scanner.reads[kRegGpioInputs] = {0xF7}; // holder inside
+        scanner.reads[kRegStatus] = {0xD8, 0x9D};
+        scanner.reads[0x100] = {0xF0};
+        scanner.reads[0x32] = {0x8F};
+        scanner.reads[0x15] = {0x90};
+        scanner.reads[0x3A] = {0x00};
+        scanner.reads[0x36] = {0xFC};
+        scanner.reads[0x33] = {0x0E};
+    }
+
+    void queue_calibration()
+    {
+        const auto flat = [](std::uint16_t v) {
+            return [v](std::size_t x, std::size_t, std::size_t) { return x < 6 ? std::uint16_t{100} : v; };
+        };
+        scanner.bulk_responses = {probe(3000),
+                                  probe(5540),
+                                  image(5184, 1, flat(26000)),
+                                  probe(6000),
+                                  probe(11080),
+                                  image(kShadingWidth, kShadingLines, flat(500)),
+                                  image(kShadingWidth, kShadingLines, flat(54000)),
+                                  image(kShadingWidth, kShadingLines, flat(40000))};
+    }
+
+    /// Raw scan stream: sample = 1000 * channel + raw line number, so the
+    /// aligned output shows which raw line each channel came from.
+    void queue_scan()
+    {
+        const std::size_t width = plan.geometry.transfer_pixels;
+        std::size_t line = 0;
+        while (line < plan.stream_lines) {
+            const std::size_t n = std::min(kLinesPerBlock, plan.stream_lines - line);
+            const std::size_t first = line;
+            scanner.bulk_responses.push_back(image(width, n, [first](std::size_t, std::size_t c, std::size_t l) {
+                return static_cast<std::uint16_t>((1000 * c) + first + l);
+            }));
+            line += n;
+        }
+    }
+
+    [[nodiscard]] std::string last_lamp_write() const
+    {
+        const auto it = std::find_if(scanner.log.rbegin(), scanner.log.rend(),
+                                     [](const std::string& l) { return l.rfind("WREG 003=", 0) == 0; });
+        return it == scanner.log.rend() ? std::string{} : *it;
+    }
+};
+
+TEST_F(ScanTest, ReadsBlocksAndAlignsLines)
+{
+    queue_calibration();
+    queue_scan();
+    const ScanReport report = scan(protocol, setup, constants, plan, timing, sink);
+
+    EXPECT_EQ(plan.stream_lines, 204U); // 200 lines + 4 colour delay
+    EXPECT_EQ(report.raw_lines, 204U);
+    EXPECT_EQ(report.output_lines, 200U);
+    ASSERT_EQ(lines.size(), 200U);
+    ASSERT_EQ(lines[0].size(), 864U * 3);
+    // R lags B by 4 lines and G by 2 (NOTES.md): aligned line 0 takes R from
+    // raw line 4, G from raw line 2 and B from raw line 0 - or the other way
+    // round; either way the three channels differ by the delays.
+    const int r = lines[0][0];
+    const int g = lines[0][1] - 1000;
+    const int b = lines[0][2] - 2000;
+    EXPECT_EQ(std::abs(r - b), 4);
+    EXPECT_EQ(std::abs(g - b), 2);
+
+    // Blocks of 101 lines, the first one announced with wIndex 8.
+    const std::string bytes = std::to_string(101 * 864 * 6);
+    EXPECT_THAT(scanner.log, Contains("BULKHDR idx=0008 addr=10000000 len=" + bytes));
+    EXPECT_THAT(scanner.log, Contains("BULKHDR idx=0000 addr=10000000 len=" + bytes));
+    EXPECT_THAT(scanner.log, Contains("BULKHDR idx=0000 addr=10000000 len=" + std::to_string(2 * 864 * 6)));
+}
+
+TEST_F(ScanTest, StartsWithShadingAndMotorAndEndsCleanly)
+{
+    queue_calibration();
+    queue_scan();
+    static_cast<void>(scan(protocol, setup, constants, plan, timing, sink));
+    const auto pos = [this](const std::string& line) {
+        return std::find(scanner.log.begin(), scanner.log.end(), line) - scanner.log.begin();
+    };
+    // Five slope tables, then scan enable with shading, then start.
+    EXPECT_THAT(scanner.log, Contains("BULKHDR idx=0001 addr=10000000 len=512"));
+    EXPECT_THAT(scanner.log, Contains("BULKHDR idx=0001 addr=10008000 len=512"));
+    EXPECT_LT(pos("WREG 001=23"), static_cast<long>(scanner.log.size()));
+    const auto start = std::find(scanner.log.rbegin(), scanner.log.rend(), "WREG 00f=01");
+    ASSERT_NE(start, scanner.log.rend());
+    // End-of-scan command, then lamp off and the GPIO state restored.
+    EXPECT_THAT(scanner.log, Contains("OUT 008d/0000"));
+    EXPECT_EQ(last_lamp_write(), "WREG 003=00");
+    EXPECT_EQ(scanner.log.back(), "WREG 032=8f");
+}
+
+TEST_F(ScanTest, InterruptedScanStillSwitchesLampOff)
+{
+    queue_calibration();
+    // No scan data: the first block read comes back short.
+    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, plan, timing, sink)), Error);
+    EXPECT_THAT(scanner.log, Contains("OUT 008d/0000"));
+    EXPECT_EQ(last_lamp_write(), "WREG 003=00");
+}
+
+TEST_F(ScanTest, RefusesWithoutHolder)
+{
+    scanner.reads[kRegGpioInputs] = {0xFF};
+    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, plan, timing, sink)), ProtocolError);
+    EXPECT_THAT(scanner.log, Not(Contains("WREG 003=30")));
+}
+
+TEST_F(ScanTest, RefusesOtherModesBeforeTouchingTheDevice)
+{
+    const auto other = genesys::plan_scan({1200, genesys::FilmMode::Positive, true, 100});
+    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, other, timing, sink)), std::invalid_argument);
+    EXPECT_TRUE(scanner.log.empty());
+}
+
+} // namespace
+} // namespace scan135::device
