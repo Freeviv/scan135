@@ -99,6 +99,13 @@ struct ShadingEntry {
     std::uint16_t gain{kUnityShadingGain};
 };
 
+/// The lines of one exposure of a toggle (IR) read, whose lines alternate
+/// between `exposures` exposures: lines index, index + exposures, ... With
+/// exposures = 1 this is the whole read. Throws std::invalid_argument if the
+/// data is not a whole number of line groups or index >= exposures.
+[[nodiscard]] std::vector<std::uint16_t> exposure_lines(const std::vector<std::uint16_t>& samples, std::size_t width,
+                                                        std::size_t exposures, std::size_t index);
+
 /// Per-pixel trimmed means of a multi-line read: result[pixel * 3 + channel].
 [[nodiscard]] std::vector<std::uint16_t> trimmed_means(const std::vector<std::uint16_t>& samples, std::size_t width);
 

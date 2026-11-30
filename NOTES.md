@@ -352,11 +352,28 @@ gives the driver's AFE gains exactly, its offsets within ±1 and a **byte-identi
 - **Setup**: lamp on, 0x8C wIndex 0x10/0x13 = 0x0E, the mode's registers from the model file with 0x0B = 0x8C,
   0x7E/0x7F = 0x36/0xB0, 0x8A..0x8F = 0, AFE 0/1 from `"@"`, 0x32 bit 1 cleared. In this configuration 0x101 bit 3 no
   longer reports the slot entrance; `calibrate()` restores 0x32/0x33/0x36/0x3A afterwards.
+- **IR (toggle) mode** (recording01/full_size_ir, model file mode `PositiveToggle/Color/600`: same registers as
+  `Positive` plus 0x0C = 01, 0x19 = 08, 0x32 bit 5 (INI `IRMASK`), and **six PIXELGAIN values**
+  `0xF000 ×3, 0x16000 ×3`). Same phases with the IR read blocks (LINCNT doubled, other 0x28..0x2B, IR segment
+  table). Every read holds two lines per line, IR first; **the AFE values come from the visible (second) line**.
+  For the dark read the driver also switches the IR LED off (0x19 = 00, 0x32 bit 5 cleared, after 0x03 = 20) and on
+  again with the lamp. **Two shading tables**, each computed with the usual formulas from its own exposure's lines
+  (even = IR, odd = visible): 0x10014000 = IR with PIXELGAIN 1..3 (0xF000), 0x10034000 = visible with PIXELGAIN
+  4..6 (0x16000). Uploaded in that order after the dark and after the white read. Checked with the recorded reads
+  (`SCAN135_CALIBRATION_READS_IR`, the bulk transfers of the capture by number): gains exact, offsets ±1, **both
+  tables byte-identical** to the driver's. The scan itself is the no-IR sequence with the IR plan (`plan_scan()`),
+  read in blocks of 100 lines (whole exposure pairs); `ToggleAssembler` gives R,G,B,IR.
+- **IR on the hardware (2026-11-30)**: `calibrate --ir` (no holder): gains 43/30/36 (recording: 43/29/36), check with
+  half gains 45 021/45 010/45 060 visible (expected 0x16000/2 = 45 056) and 30 648 IR (expected 0xF000/2 = 30 720),
+  spread 0.1–0.2 %. `scan --ir` with a black-and-white (silver) negative in the strip holder: 12 008 raw lines,
+  6000 R,G,B,IR lines, 68 s including calibration and the return home. Silver blocks IR, so the IR image shows the
+  pictures too: visible and IR profiles correlate best at 0 lines shift (peak 0.05 lines), so exposure order and
+  alignment are right. The holder head comes out brighter in IR than in the visible image.
 - **Hardware (2026-11-29, no holder)**: gains 41/27/34, offsets −19/−17/−21, pedestals −1/8/1 and 10/24/14, dark
   522/600/565, white 51 915/51 992/52 046 with 4–5 % spread; a check read with half the shading gains gives
   40 904/41 913/43 774 (expected PIXELGAIN/2 = 40 960/41 984/43 776) with **0.1 % spread**. Lamp on ≈ 2.8 s.
 
-## Scan (600 dpi colour, no IR) → `device::scan()`, `scan135ctl scan`
+## Scan (600 dpi colour, no IR; IR see Calibration) → `device::scan()`, `scan135ctl scan [--ir]`
 Sequence after the calibration, lamp still on (recording01/full_size_no_ir): `plan_scan()` registers (geometry,
 LINCNT, 0x28..0x2B, FEEDL, acceleration, segment table), slope tables 3/4 = fast table (ends at 751) and 0..2 = scan
 table, 0x03 = 0x30, the recorded static block (`scan_static_registers()`: 0x01 = 22, 0x02 = 30, 0x04 = 42,

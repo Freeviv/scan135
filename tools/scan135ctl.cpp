@@ -11,10 +11,12 @@
 //   scan135ctl feed                        feed now (motor); only grips a holder that is being
 //                                          pushed in, so normally use load
 //   scan135ctl watch [seconds]             print events and holder sensor changes (read-only)
-//   scan135ctl calibrate <ini>             calibrate for 600 dpi colour (lamp on ~3 s, no motor)
-//   scan135ctl scan <ini> <out.ppm> [lines]
+//   scan135ctl calibrate <ini> [--ir]      calibrate for 600 dpi colour (lamp on ~3 s, no motor);
+//                                          --ir: IR toggle mode (two exposures, two tables)
+//   scan135ctl scan <ini> <out.ppm> [lines] [--ir]
 //                                          calibrate and scan 600 dpi colour (moves the holder);
-//                                          writes a 16-bit PPM and the raw stream as <out>.raw
+//                                          writes a 16-bit PPM and the raw stream as <out>.raw;
+//                                          --ir also scans infrared, written as <out>.ir.pgm
 //   scan135ctl eject                       push the film holder out (moves the motor)
 //
 // init, load, feed, eject, calibrate and scan change the device state; everything else only reads.
@@ -34,6 +36,7 @@
 #include <chrono>
 #include <iomanip>
 #include <sstream>
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <exception>
@@ -62,8 +65,8 @@ void print_usage()
                  "  scan135ctl load [seconds, default 60]\n"
                  "  scan135ctl feed\n"
                  "  scan135ctl watch [seconds, default 60]\n"
-                 "  scan135ctl calibrate <model.ini>\n"
-                 "  scan135ctl scan <model.ini> <out.ppm> [lines at 600 dpi, default 6000 = 10 inches]\n"
+                 "  scan135ctl calibrate <model.ini> [--ir]\n"
+                 "  scan135ctl scan <model.ini> <out.ppm> [lines at 600 dpi, default 6000 = 10 inches] [--ir]\n"
                  "  scan135ctl eject\n";
 }
 
@@ -276,20 +279,28 @@ std::string triple(const std::array<T, 3>& v)
     return std::to_string(+v[0]) + " / " + std::to_string(+v[1]) + " / " + std::to_string(+v[2]);
 }
 
-int cmd_calibrate(const std::string& ini_path)
+/// Model file mode of the 600 dpi positive colour scan, with IR the toggle mode.
+std::string mode_path(bool infrared)
+{
+    return infrared ? "PositiveToggle/Color/600" : "Positive/Color/600";
+}
+
+int cmd_calibrate(const std::string& ini_path, bool infrared)
 {
     using namespace scan135::config;
     namespace dev = scan135::device;
     const DeviceConfig config(RegistryIni::load(ini_path), scan135::kPlustekVendorId,
                               scan135::kOpticFilm135iProductId);
-    const Settings mode = config.resolve("Positive/Color/600");
+    const Settings mode = config.resolve(mode_path(infrared));
     const auto constants = dev::calibration_constants(mode);
     const auto setup = dev::calibration_setup_registers(mode);
 
     const auto transport =
         scan135::usb::LibusbTransport::open(scan135::kPlustekVendorId, scan135::kOpticFilm135iProductId);
     scan135::genesys::Protocol protocol(*transport);
-    std::cout << "calibrating (600 dpi colour, lamp on for a few seconds)" << '\n' << std::flush;
+    std::cout << "calibrating (600 dpi colour" << (infrared ? " with IR" : "") << ", lamp on for a few seconds)"
+              << '\n'
+              << std::flush;
     const auto r = dev::calibrate(protocol, setup, constants, dev::default_motion_timing());
 
     const auto percent = [](const dev::calib::ChannelValues& v) {
@@ -302,17 +313,25 @@ int cmd_calibrate(const std::string& ini_path)
               << "  black offsets:          " << triple(r.zero_offsets) << "   (step " << triple(r.offset_slopes, 1)
               << ")\n"
               << "  dark / scan offsets:    " << triple(r.dark_offsets) << "  |  " << triple(r.scan_offsets) << '\n'
-              << "shading (" << r.shading.size() / 3 << " pixels)\n"
-              << "  dark read, lamp off:    " << triple(r.dark.mean) << "   (spread " << triple(percent(r.dark.deviation), 1)
-              << " %)\n"
-              << "  white read:             " << triple(r.white.mean) << "   (spread "
-              << triple(percent(r.white.deviation), 1) << " %)\n"
-              << "  check with shading:     " << triple(r.verification.mean) << "   (spread "
-              << triple(percent(r.verification.deviation), 1) << " %)\n";
+              << "shading (" << r.shading.size() / 3 << " pixels)\n";
+    const auto print_shading = [&](const char* name, const dev::LevelStats& dark, const dev::LevelStats& white,
+                                   const dev::LevelStats& check) {
+        std::cout << "  " << name << '\n'
+                  << "    dark read, lamp off:  " << triple(dark.mean) << "   (spread "
+                  << triple(percent(dark.deviation), 1) << " %)\n"
+                  << "    white read:           " << triple(white.mean) << "   (spread "
+                  << triple(percent(white.deviation), 1) << " %)\n"
+                  << "    check with shading:   " << triple(check.mean) << "   (spread "
+                  << triple(percent(check.deviation), 1) << " %)\n";
+    };
+    print_shading("visible exposure", r.dark, r.white, r.verification);
+    if (r.infrared()) {
+        print_shading("IR exposure (table at 0x14000)", r.ir_dark, r.ir_white, r.ir_verification);
+    }
     return kExitOk;
 }
 
-int cmd_scan(const std::string& ini_path, const std::string& out_path, std::string_view lines_text)
+int cmd_scan(const std::string& ini_path, const std::string& out_path, std::string_view lines_text, bool infrared)
 {
     using namespace scan135::config;
     namespace dev = scan135::device;
@@ -322,29 +341,49 @@ int cmd_scan(const std::string& ini_path, const std::string& out_path, std::stri
     }
     const DeviceConfig config(RegistryIni::load(ini_path), scan135::kPlustekVendorId,
                               scan135::kOpticFilm135iProductId);
-    const Settings mode = config.resolve("Positive/Color/600");
+    const Settings mode = config.resolve(mode_path(infrared));
     const auto constants = dev::calibration_constants(mode);
     const auto setup = dev::calibration_setup_registers(mode);
-    const auto plan = scan135::genesys::plan_scan({600, scan135::genesys::FilmMode::Positive, false, *lines});
+    const auto plan = scan135::genesys::plan_scan({600, scan135::genesys::FilmMode::Positive, infrared, *lines});
     const auto options = dev::scan_options(mode);
 
+    const std::string ir_path = out_path + ".ir.pgm";
     std::ofstream image(out_path, std::ios::binary);
     std::ofstream raw(out_path + ".raw", std::ios::binary);
-    if (!image || !raw) {
-        throw std::runtime_error("cannot write " + out_path + " or " + out_path + ".raw");
+    std::ofstream ir_image;
+    if (infrared) {
+        ir_image.open(ir_path, std::ios::binary);
     }
-    image.exceptions(std::ios::badbit | std::ios::failbit);
-    raw.exceptions(std::ios::badbit | std::ios::failbit);
+    if (!image || !raw || (infrared && !ir_image)) {
+        throw std::runtime_error("cannot write " + out_path + ", " + out_path + ".raw" +
+                                 (infrared ? " or " + ir_path : std::string{}));
+    }
+    for (auto* stream : {&image, &raw, &ir_image}) {
+        stream->exceptions(std::ios::badbit | std::ios::failbit);
+    }
     image << "P6\n" << plan.geometry.transfer_pixels << ' ' << *lines << "\n65535\n";
+    if (infrared) {
+        ir_image << "P5\n" << plan.geometry.transfer_pixels << ' ' << *lines << "\n65535\n";
+    }
 
+    // PPM/PGM samples are big-endian. With IR the line is R,G,B,IR per pixel.
+    const std::size_t channels = dev::scan_channels(plan);
     std::vector<char> row;
+    std::vector<char> ir_row;
+    const auto put = [](std::vector<char>& out, std::uint16_t sample) {
+        out.push_back(static_cast<char>(sample >> 8U));
+        out.push_back(static_cast<char>(sample & 0xFFU));
+    };
     const dev::LineSink sink = [&](const std::vector<std::uint16_t>& line) {
-        row.resize(line.size() * 2);
-        for (std::size_t i = 0; i < line.size(); ++i) {  // PPM samples are big-endian
-            row[2 * i] = static_cast<char>(line[i] >> 8U);
-            row[(2 * i) + 1] = static_cast<char>(line[i] & 0xFFU);
+        row.clear();
+        ir_row.clear();
+        for (std::size_t i = 0; i < line.size(); ++i) {
+            put(i % channels == 3 ? ir_row : row, line[i]);
         }
         image.write(row.data(), static_cast<std::streamsize>(row.size()));
+        if (infrared) {
+            ir_image.write(ir_row.data(), static_cast<std::streamsize>(ir_row.size()));
+        }
     };
     const dev::RawSink raw_sink = [&raw](const scan135::usb::Bytes& block) {
         raw.write(reinterpret_cast<const char*>(block.data()),  // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
@@ -354,7 +393,7 @@ int cmd_scan(const std::string& ini_path, const std::string& out_path, std::stri
     const auto transport =
         scan135::usb::LibusbTransport::open(scan135::kPlustekVendorId, scan135::kOpticFilm135iProductId);
     scan135::genesys::Protocol protocol(*transport);
-    std::cout << "calibrating and scanning " << *lines << " lines at 600 dpi (" << plan.stream_lines
+    std::cout << "calibrating and scanning " << *lines << " lines at 600 dpi" << (infrared ? " with IR" : "") << " (" << plan.stream_lines
               << " raw lines, " << plan.stream_bytes() / 1024 << " KiB)" << '\n' << std::flush;
     const auto report =
         dev::scan(protocol, setup, constants, plan, options, dev::default_motion_timing(), sink, raw_sink);
@@ -363,7 +402,7 @@ int cmd_scan(const std::string& ini_path, const std::string& out_path, std::stri
               << "read " << report.raw_lines << " raw lines, wrote " << report.output_lines << " lines to " << out_path
               << " (" << plan.geometry.transfer_pixels << " px wide, "
               << (options.horizontal_mirror ? "mirrored" : "not mirrored") << "), raw stream to " << out_path
-              << ".raw (as read)\n"
+              << ".raw (as read)" << (infrared ? ", IR to " + ir_path : std::string{}) << '\n'
               << "status after the scan: " << hex(report.status_after, 2)
               << ", holder home: " << hex(report.status_home, 2) << '\n';
     return kExitOk;
@@ -391,11 +430,20 @@ int run(const std::vector<std::string>& args)
     if (command == "load" && (args.size() == 1 || args.size() == 2)) {
         return cmd_load(args.size() == 2 ? std::string_view(args[1]) : std::string_view("60"));
     }
-    if (command == "scan" && (args.size() == 3 || args.size() == 4)) {
-        return cmd_scan(args[1], args[2], args.size() == 4 ? std::string_view(args[3]) : std::string_view("6000"));
-    }
-    if (command == "calibrate" && args.size() == 2) {
-        return cmd_calibrate(args[1]);
+    if (command == "scan" || command == "calibrate") {
+        std::vector<std::string> rest(args.begin() + 1, args.end());
+        const auto ir_flag = std::find(rest.begin(), rest.end(), "--ir");
+        const bool infrared = ir_flag != rest.end();
+        if (infrared) {
+            rest.erase(ir_flag);
+        }
+        if (command == "scan" && (rest.size() == 2 || rest.size() == 3)) {
+            return cmd_scan(rest[0], rest[1], rest.size() == 3 ? std::string_view(rest[2]) : std::string_view("6000"),
+                            infrared);
+        }
+        if (command == "calibrate" && rest.size() == 1) {
+            return cmd_calibrate(rest[0], infrared);
+        }
     }
     if (command == "watch" && (args.size() == 1 || args.size() == 2)) {
         return cmd_watch(args.size() == 2 ? std::string_view(args[1]) : std::string_view("60"));

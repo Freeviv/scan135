@@ -138,6 +138,23 @@ std::uint16_t shading_gain(std::uint32_t pixel_gain, std::uint16_t white) noexce
     return static_cast<std::uint16_t>(std::min(gain, kMaxGain));
 }
 
+std::vector<std::uint16_t> exposure_lines(const std::vector<std::uint16_t>& samples, std::size_t width,
+                                          std::size_t exposures, std::size_t index)
+{
+    const std::size_t per_line = width * kChannels;
+    if (width == 0 || exposures == 0 || index >= exposures || samples.size() % (per_line * exposures) != 0) {
+        throw std::invalid_argument("exposure_lines: data is not a whole number of line groups");
+    }
+    const std::size_t lines = samples.size() / per_line;
+    std::vector<std::uint16_t> out;
+    out.reserve(samples.size() / exposures);
+    for (std::size_t line = index; line < lines; line += exposures) {
+        const auto first = samples.begin() + static_cast<std::ptrdiff_t>(line * per_line);
+        out.insert(out.end(), first, first + static_cast<std::ptrdiff_t>(per_line));
+    }
+    return out;
+}
+
 std::vector<std::uint16_t> trimmed_means(const std::vector<std::uint16_t>& samples, std::size_t width)
 {
     const std::size_t per_line = width * kChannels;

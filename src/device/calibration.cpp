@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -52,6 +53,48 @@ constexpr std::string_view kWhiteReadBlock =
     "085=00 086=14 087=63 02c=00 02d=c8 002=00 0a2=00 0a3=00 01d=00 0ac=00 0ad=01 00d=07 01c=00 0a4=00 0a5=0b "
     "0aa=00 0ab=0b 028=00 029=2b 02a=3b 02b=07 025=00 026=00 027=80";
 
+// --- the same reads recorded for 600 dpi colour with IR (toggle mode) ------------
+// (recording01/full_size_ir): two lines per line, other segment table.
+
+constexpr std::string_view kToggleSegmentBlock =
+    "0d0=0a 0d1=1a 0e0=00 0e1=a8 0e2=0b 0e3=35 0e4=0b 0e5=36 0e6=15 0e7=c3 0e8=15 0e9=c4 0ea=20 0eb=51 0ec=20 0ed=52 "
+    "0ee=2a 0ef=df 0f0=2a 0f1=e0 0f2=35 0f3=6d 0f4=35 0f5=6e 0f6=3f 0f7=fb 0f8=05";
+
+constexpr std::string_view kToggleOffsetReadBlock =
+    "003=30 02c=04 02d=b0 080=00 081=23 082=00 083=00 084=23 085=00 086=02 087=23 004=42 001=02 005=40 002=00 "
+    "0a2=00 0a3=00 03d=00 03e=00 03f=01 0a6=00 0a7=01 0a8=00 0a9=01 01d=00 0a4=00 0a5=01 0ac=00 0ad=01 025=00 "
+    "026=00 027=02 028=00 029=2a 02a=b7 02b=03";
+
+constexpr std::string_view kToggleGainReadBlock =
+    "001=02 004=42 005=40 03d=00 03e=00 03f=01 0a6=00 0a7=01 0a8=00 0a9=01 02c=04 02d=b0 002=00 0a2=00 0a3=00 "
+    "01d=00 0a4=00 0a5=01 0ac=00 0ad=01 080=00 081=23 082=00 083=00 084=23 085=00 086=14 087=63 025=00 026=00 "
+    "027=02 028=00 029=2f 02a=47 02b=1f";
+
+constexpr std::string_view kToggleDarkReadBlock =
+    "001=02 004=42 005=40 03d=00 03e=00 03f=01 0a6=00 0a7=01 0a8=00 0a9=01 002=00 080=00 081=23 082=00 083=00 "
+    "084=23 085=00 086=14 087=63 02c=00 02d=c8 0a2=00 0a3=01 01d=00 0ac=00 0ad=01 00d=07 0a4=00 0a5=01 025=00 "
+    "026=01 027=00 028=00 029=2b 02a=0f 02b=06";
+
+constexpr std::string_view kToggleWhiteReadBlock =
+    "001=22 004=42 005=40 03d=00 03e=00 03f=01 0a6=00 0a7=01 0a8=00 0a9=01 080=00 081=23 082=00 083=00 084=23 "
+    "085=00 086=14 087=63 02c=00 02d=c8 002=00 0a2=00 0a3=00 01d=00 0ac=00 0ad=01 00d=07 01c=00 0a4=00 0a5=0b "
+    "0aa=00 0ab=0b 028=00 029=2b 02a=0f 02b=07 025=00 026=01 027=00";
+
+/// The register blocks of one mode.
+struct ReadBlocks {
+    std::string_view segments;
+    std::string_view offset;
+    std::string_view gain;
+    std::string_view offset_again;
+    std::string_view dark;
+    std::string_view white;
+};
+
+constexpr ReadBlocks kNoIrBlocks{kSegmentBlock,         kOffsetReadBlock, kGainReadBlock,
+                                 kOffsetReadAgainBlock, kDarkReadBlock,   kWhiteReadBlock};
+constexpr ReadBlocks kToggleBlocks{kToggleSegmentBlock,   kToggleOffsetReadBlock, kToggleGainReadBlock,
+                                   kOffsetReadAgainBlock, kToggleDarkReadBlock,   kToggleWhiteReadBlock};
+
 constexpr std::size_t kOffsetReadWidth = 512;
 constexpr std::size_t kGainReadWidth = 5184;
 
@@ -86,7 +129,16 @@ constexpr std::uint8_t kAfeFirstGain = 2;
 constexpr std::uint8_t kAfeFirstOffset = 5;
 constexpr std::uint8_t kInitialGain = 0x1C;
 
+// Shading tables: the first exposure's at 0x14000 (no IR: the only one; toggle:
+// IR), the second exposure's at 0x34000 (toggle: visible).
 constexpr std::uint32_t kShadingAddress = 0x10014000;
+constexpr std::uint32_t kSecondShadingAddress = 0x10034000;
+
+// Toggle mode: IR exposure on (model file 0x19 = 08, IRMASK = 0x32,0x20,0x20).
+constexpr std::uint16_t kRegToggle = 0x19;
+constexpr std::uint8_t kToggleOn = 0x08;
+constexpr std::uint8_t kToggleOff = 0x00;
+constexpr std::uint8_t kIrGpioBit = 0x20;
 constexpr std::uint8_t kStatusBufferEmptyBit = 0x40;
 constexpr std::uint8_t kDataPendingBit = 0x01;
 
@@ -158,11 +210,11 @@ void wait_until(genesys::Protocol& protocol, std::uint16_t address, std::uint8_t
 /// One acquisition: [segment registers], [the read's block], start, wait for
 /// data, read, stop. The caller writes the AFE values before. Like the Windows
 /// driver, repeated probe reads only change the AFE (empty block, no segments).
-std::vector<std::uint16_t> acquire(genesys::Protocol& protocol, bool segments, std::string_view block,
+std::vector<std::uint16_t> acquire(genesys::Protocol& protocol, std::string_view segments, std::string_view block,
                                    std::size_t bytes, bool shading, const MotionTiming& timing)
 {
-    if (segments) {
-        protocol.write_registers(parse_block(kSegmentBlock));
+    if (!segments.empty()) {
+        protocol.write_registers(parse_block(segments));
     }
     if (!block.empty()) {
         protocol.write_registers(parse_block(block));
@@ -247,10 +299,49 @@ void finish(genesys::Protocol& protocol, const GpioSnapshot& gpio)
     }
 }
 
+void set_gpio_output_bits(genesys::Protocol& protocol, std::uint8_t bits, bool set)
+{
+    const std::uint8_t now = protocol.read_register(kRegGpioOutputs);
+    protocol.write_register(kRegGpioOutputs, static_cast<std::uint8_t>(set ? (now | bits) : (now & ~unsigned{bits})));
+}
+
+/// Shading tables of a mode: the visible one and, in toggle mode, the IR one.
+struct ShadingTables {
+    std::vector<calib::ShadingEntry> visible;
+    std::vector<calib::ShadingEntry> ir;
+};
+
+void upload_shading(genesys::Protocol& protocol, const ShadingTables& tables)
+{
+    if (tables.ir.empty()) {
+        protocol.ahb_write(kShadingAddress, calib::shading_table_bytes(tables.visible));
+        return;
+    }
+    protocol.ahb_write(kShadingAddress, calib::shading_table_bytes(tables.ir));
+    protocol.ahb_write(kSecondShadingAddress, calib::shading_table_bytes(tables.visible));
+}
+
+ShadingTables halved(const ShadingTables& tables)
+{
+    ShadingTables half = tables;
+    for (auto* table : {&half.visible, &half.ir}) {
+        for (auto& entry : *table) {
+            entry.gain = static_cast<std::uint16_t>(entry.gain / 2);
+        }
+    }
+    return half;
+}
+
 CalibrationResult run(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
                       const CalibrationConstants& k, const MotionTiming& timing)
 {
     CalibrationResult result;
+    const bool toggle = k.ir_pixel_gain.has_value();
+    const ReadBlocks& blocks = toggle ? kToggleBlocks : kNoIrBlocks;
+    // Toggle reads hold two lines per line: IR exposure first, then visible.
+    const std::size_t exposures = toggle ? 2 : 1;
+    const std::size_t visible = exposures - 1;
+    const std::size_t ir = 0;
 
     // Setup: lamp on, scan clocks, mode registers, initial AFE.
     protocol.write_0x8c(k8cIndexClock1, k8cClockIdle);
@@ -265,8 +356,7 @@ CalibrationResult run(genesys::Protocol& protocol, const std::vector<RegisterWri
     write_afe(protocol, 1, k.afe_reg1);
     write_afe_gains(protocol, {kInitialGain, kInitialGain, kInitialGain});
     write_afe_offsets(protocol, all_channels(calib::kProbeOffsetLow));
-    protocol.write_register(kRegGpioOutputs, static_cast<std::uint8_t>(protocol.read_register(kRegGpioOutputs) &
-                                                                       ~unsigned{kLoaderGpioBit}));
+    set_gpio_output_bits(protocol, kLoaderGpioBit, false);
 
     const auto probe_offsets = [&](bool segments, std::string_view block, std::array<int, calib::kChannels>& zero,
                                    calib::ChannelValues* slopes) {
@@ -275,10 +365,11 @@ CalibrationResult run(genesys::Protocol& protocol, const std::vector<RegisterWri
         for (std::size_t p = 0; p < probes.size(); ++p) {
             write_afe_offsets(protocol, all_channels(probes[p]));
             const bool first = p == 0;
-            const auto samples = acquire(protocol, first && segments, first ? block : std::string_view{},
-                                         kOffsetReadWidth * 6, false, timing);
+            const auto samples =
+                acquire(protocol, first && segments ? blocks.segments : std::string_view{},
+                        first ? block : std::string_view{}, kOffsetReadWidth * 6 * exposures, false, timing);
             for (std::size_t c = 0; c < calib::kChannels; ++c) {
-                black[p][c] = calib::optical_black(calib::channel_of_line(samples, kOffsetReadWidth, 0, c),
+                black[p][c] = calib::optical_black(calib::channel_of_line(samples, kOffsetReadWidth, visible, c),
                                                    k.optical_black_first, k.optical_black_last);
             }
         }
@@ -292,14 +383,15 @@ CalibrationResult run(genesys::Protocol& protocol, const std::vector<RegisterWri
 
     // 1. offsets at gain 0
     write_afe_gains(protocol, {0, 0, 0});
-    probe_offsets(true, kOffsetReadBlock, result.first_zero_offsets, nullptr);
+    probe_offsets(true, blocks.offset, result.first_zero_offsets, nullptr);
 
     // 2. gains
     write_afe_offsets(protocol, result.first_zero_offsets);
-    const auto gain_samples = acquire(protocol, true, kGainReadBlock, kGainReadWidth * 6, false, timing);
+    const auto gain_samples =
+        acquire(protocol, blocks.segments, blocks.gain, kGainReadWidth * 6 * exposures, false, timing);
     for (std::size_t c = 0; c < calib::kChannels; ++c) {
-        result.gain_levels[c] =
-            calib::lit_percentile95(calib::channel_of_line(gain_samples, kGainReadWidth, 0, c), calib::kLitThreshold);
+        result.gain_levels[c] = calib::lit_percentile95(
+            calib::channel_of_line(gain_samples, kGainReadWidth, visible, c), calib::kLitThreshold);
         if (result.gain_levels[c] <= 0) {
             throw std::runtime_error("calibration: no light reaches the sensor (gain read is dark)");
         }
@@ -308,52 +400,82 @@ CalibrationResult run(genesys::Protocol& protocol, const std::vector<RegisterWri
 
     // 3. offsets with the final gains
     write_afe_gains(protocol, result.gain_codes);
-    probe_offsets(false, kOffsetReadAgainBlock, result.zero_offsets, &result.offset_slopes);
+    probe_offsets(false, blocks.offset_again, result.zero_offsets, &result.offset_slopes);
     write_afe_offsets(protocol, result.zero_offsets);
 
-    // 4. dark shading, lamp off
+    // 4. dark shading, lamp (and in toggle mode the IR LED) off
     for (std::size_t c = 0; c < calib::kChannels; ++c) {
         result.dark_offsets[c] = calib::pedestal_offset(result.zero_offsets[c], result.offset_slopes[c], k.line_dark);
         result.scan_offsets[c] =
             calib::pedestal_offset(result.zero_offsets[c], result.offset_slopes[c], calib::kScanBlackLevel);
     }
     protocol.write_register(kRegLamp, kLampOff);
+    if (toggle) {
+        protocol.write_register(kRegToggle, kToggleOff);
+        set_gpio_output_bits(protocol, kIrGpioBit, false);
+    }
     timing.sleep(kLampCoolDown);
     write_afe_offsets(protocol, result.dark_offsets);
-    const std::size_t shading_bytes = kShadingWidth * kShadingLines * 6;
-    const auto darks =
-        calib::trimmed_means(acquire(protocol, true, kDarkReadBlock, shading_bytes, false, timing), kShadingWidth);
+    const std::size_t shading_bytes = kShadingWidth * kShadingLines * 6 * exposures;
+    const auto means = [&](const std::vector<std::uint16_t>& samples, std::size_t exposure) {
+        return calib::trimmed_means(calib::exposure_lines(samples, kShadingWidth, exposures, exposure), kShadingWidth);
+    };
+    const auto dark_samples = acquire(protocol, blocks.segments, blocks.dark, shading_bytes, false, timing);
+    const auto dark_table = [](const std::vector<std::uint16_t>& darks) {
+        std::vector<calib::ShadingEntry> table(darks.size());
+        for (std::size_t i = 0; i < darks.size(); ++i) {
+            table[i] = {darks[i], calib::kUnityShadingGain};
+        }
+        return table;
+    };
+    ShadingTables tables;
+    const auto darks = means(dark_samples, visible);
     result.dark = level_stats(darks, false);
-    result.shading.resize(darks.size());
-    for (std::size_t i = 0; i < darks.size(); ++i) {
-        result.shading[i] = {darks[i], calib::kUnityShadingGain};
+    tables.visible = dark_table(darks);
+    if (toggle) {
+        const auto ir_darks = means(dark_samples, ir);
+        result.ir_dark = level_stats(ir_darks, false);
+        tables.ir = dark_table(ir_darks);
     }
-    protocol.ahb_write(kShadingAddress, calib::shading_table_bytes(result.shading));
+    upload_shading(protocol, tables);
 
-    // 5. white shading with the dark table active
+    // 5. white shading with the dark tables active
     protocol.write_register(kRegLamp, kLampOn);
+    if (toggle) {
+        protocol.write_register(kRegToggle, kToggleOn);
+        set_gpio_output_bits(protocol, kIrGpioBit, true);
+    }
     write_afe_offsets(protocol, result.scan_offsets);
     timing.sleep(kLampSettle);
-    const auto whites =
-        calib::trimmed_means(acquire(protocol, true, kWhiteReadBlock, shading_bytes, true, timing), kShadingWidth);
+    const auto set_gains = [](std::vector<calib::ShadingEntry>& table, const std::vector<std::uint16_t>& whites,
+                              const std::array<std::uint32_t, calib::kChannels>& pixel_gain) {
+        for (std::size_t i = 0; i < whites.size(); ++i) {
+            table[i].gain = calib::shading_gain(pixel_gain[i % calib::kChannels], whites[i]);
+        }
+    };
+    const auto white_samples = acquire(protocol, blocks.segments, blocks.white, shading_bytes, true, timing);
+    const auto whites = means(white_samples, visible);
     result.white = level_stats(whites, true);
-    for (std::size_t i = 0; i < whites.size(); ++i) {
-        result.shading[i].gain = calib::shading_gain(k.pixel_gain[i % calib::kChannels], whites[i]);
+    set_gains(tables.visible, whites, k.pixel_gain);
+    if (toggle) {
+        const auto ir_whites = means(white_samples, ir);
+        result.ir_white = level_stats(ir_whites, true);
+        set_gains(tables.ir, ir_whites, *k.ir_pixel_gain);
     }
-    protocol.ahb_write(kShadingAddress, calib::shading_table_bytes(result.shading));
+    upload_shading(protocol, tables);
     protocol.write_register(kRegShadingDone, kShadingDoneValue);
 
     // 6. verification with half the gains: the final table puts white at
     //    PIXELGAIN (> 65535, clipped), half of it is measurable.
-    std::vector<calib::ShadingEntry> half = result.shading;
-    for (auto& entry : half) {
-        entry.gain = static_cast<std::uint16_t>(entry.gain / 2);
+    upload_shading(protocol, halved(tables));
+    const auto check = acquire(protocol, blocks.segments, blocks.white, shading_bytes, true, timing);
+    result.verification = level_stats(means(check, visible), true);
+    if (toggle) {
+        result.ir_verification = level_stats(means(check, ir), true);
     }
-    protocol.ahb_write(kShadingAddress, calib::shading_table_bytes(half));
-    const auto check =
-        calib::trimmed_means(acquire(protocol, true, kWhiteReadBlock, shading_bytes, true, timing), kShadingWidth);
-    result.verification = level_stats(check, true);
-    protocol.ahb_write(kShadingAddress, calib::shading_table_bytes(result.shading));
+    upload_shading(protocol, tables);
+    result.shading = std::move(tables.visible);
+    result.ir_shading = std::move(tables.ir);
     return result;
 }
 
@@ -396,12 +518,22 @@ CalibrationConstants calibration_constants(const config::Settings& mode)
     k.optical_black_last = static_cast<std::size_t>((*black)[1]);
     k.line_dark = static_cast<double>(first_value(mode, "linedark", calib::kChannels));
     k.line_gain = static_cast<double>(first_value(mode, "linegain", calib::kChannels));
+    // Three values, or six in toggle (IR) modes: IR exposure first.
     const auto pixel_gain = config::get_int_list(mode, "pixelgain");
-    if (!pixel_gain || pixel_gain->size() != calib::kChannels) {
+    if (!pixel_gain || (pixel_gain->size() != calib::kChannels && pixel_gain->size() != 2 * calib::kChannels) ||
+        std::any_of(pixel_gain->begin(), pixel_gain->end(),
+                    [](std::int64_t v) { return v <= 0 || v > std::numeric_limits<std::uint32_t>::max(); })) {
         throw ConfigError("calibration: PIXELGAIN is missing or malformed");
     }
+    const std::size_t visible_first = pixel_gain->size() - calib::kChannels;
     for (std::size_t c = 0; c < calib::kChannels; ++c) {
-        k.pixel_gain[c] = static_cast<std::uint32_t>((*pixel_gain)[c]);
+        k.pixel_gain[c] = static_cast<std::uint32_t>((*pixel_gain)[visible_first + c]);
+    }
+    if (visible_first != 0) {
+        k.ir_pixel_gain.emplace();
+        for (std::size_t c = 0; c < calib::kChannels; ++c) {
+            (*k.ir_pixel_gain)[c] = static_cast<std::uint32_t>((*pixel_gain)[c]);
+        }
     }
     const auto afe = config::afe_writes(mode);
     for (const auto& write : afe) {

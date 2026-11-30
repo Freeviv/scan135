@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -191,6 +192,97 @@ TEST_F(ScanTest, HolderNotReturningIsAnError)
     EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, plan, options, timing, sink)), ProtocolError);
     EXPECT_EQ(last_lamp_write(), "WREG 003=00");
     EXPECT_EQ(scanner.log.back(), "WREG 002=20");
+}
+
+/// Every line twice: toggle reads hold an IR and a visible line per line.
+usb::Bytes doubled(const usb::Bytes& data, std::size_t width)
+{
+    const std::size_t line_bytes = width * 6;
+    usb::Bytes out;
+    out.reserve(2 * data.size());
+    for (std::size_t at = 0; at < data.size(); at += line_bytes) {
+        const auto first = data.begin() + static_cast<std::ptrdiff_t>(at);
+        const auto last = first + static_cast<std::ptrdiff_t>(line_bytes);
+        out.insert(out.end(), first, last);
+        out.insert(out.end(), first, last);
+    }
+    return out;
+}
+
+class IrScanTest : public ScanTest {
+protected:
+    void SetUp() override
+    {
+        ScanTest::SetUp();
+        plan = genesys::plan_scan({600, genesys::FilmMode::Positive, true, 200});
+        constants.pixel_gain = {0x16000, 0x16000, 0x16000};
+        constants.ir_pixel_gain = std::array<std::uint32_t, 3>{0xF000, 0xF000, 0xF000};
+        queue_calibration();
+        const std::array<std::size_t, 8> widths{512, 512, 5184, 512, 512, kShadingWidth, kShadingWidth, kShadingWidth};
+        for (std::size_t i = 0; i < widths.size(); ++i) {
+            scanner.bulk_responses[i] = doubled(scanner.bulk_responses[i], widths[i]);
+        }
+        // Stream: even lines IR (all channels 7000 + x), odd lines visible
+        // (1000 * channel + x).
+        const std::size_t width = plan.geometry.transfer_pixels;
+        std::size_t line = 0;
+        while (line < plan.stream_lines) {
+            const std::size_t n = std::min(kLinesPerBlockIr, plan.stream_lines - line);
+            const std::size_t first = line;
+            scanner.bulk_responses.push_back(image(width, n, [first](std::size_t x, std::size_t c, std::size_t l) {
+                return static_cast<std::uint16_t>((first + l) % 2 == 0 ? 7000 + x : (1000 * c) + x);
+            }));
+            line += n;
+        }
+    }
+};
+
+TEST_F(IrScanTest, DeliversRgbIrLines)
+{
+    const ScanReport report = scan(protocol, setup, constants, plan, options, timing, sink);
+    EXPECT_EQ(plan.stream_lines, 408U); // 2 x (200 + 4)
+    EXPECT_EQ(report.raw_lines, 408U);
+    EXPECT_EQ(report.output_lines, 200U);
+    EXPECT_TRUE(report.calibration.infrared());
+    ASSERT_EQ(lines.size(), 200U);
+    ASSERT_EQ(lines[0].size(), 864U * 4);
+    // Pixel 5: R, G, B from the visible exposure, IR from the IR exposure.
+    EXPECT_EQ(lines[0][(5 * 4) + 0], 5);
+    EXPECT_EQ(lines[0][(5 * 4) + 1], 1005);
+    EXPECT_EQ(lines[0][(5 * 4) + 2], 2005);
+    EXPECT_EQ(lines[0][(5 * 4) + 3], 7005);
+    EXPECT_EQ(report.status_home, 0xF8);
+}
+
+TEST_F(IrScanTest, ReadsBlocksOfHundredLines)
+{
+    static_cast<void>(scan(protocol, setup, constants, plan, options, timing, sink));
+    const std::string bytes = std::to_string(100 * 864 * 6);
+    EXPECT_THAT(scanner.log, Contains("BULKHDR idx=0008 addr=10000000 len=" + bytes));
+    EXPECT_THAT(scanner.log, Contains("BULKHDR idx=0000 addr=10000000 len=" + std::to_string(8 * 864 * 6)));
+}
+
+TEST_F(IrScanTest, MirrorKeepsIrWithItsPixel)
+{
+    options.horizontal_mirror = true;
+    static_cast<void>(scan(protocol, setup, constants, plan, options, timing, sink));
+    ASSERT_EQ(lines.at(0).size(), 864U * 4);
+    const std::size_t last = 863;
+    EXPECT_EQ(lines[0][0], last);
+    EXPECT_EQ(lines[0][3], 7000 + last);
+    EXPECT_EQ(lines[0][(last * 4) + 3], 7000);
+}
+
+TEST_F(IrScanTest, RefusesConstantsOfTheOtherMode)
+{
+    constants.ir_pixel_gain.reset();
+    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, plan, options, timing, sink)),
+                 std::invalid_argument);
+    const auto no_ir = genesys::plan_scan({600, genesys::FilmMode::Positive, false, 200});
+    constants.ir_pixel_gain = std::array<std::uint32_t, 3>{0xF000, 0xF000, 0xF000};
+    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, no_ir, options, timing, sink)),
+                 std::invalid_argument);
+    EXPECT_TRUE(scanner.log.empty());
 }
 
 TEST(ScanOptionsTest, ReadsHorizontalMirror)

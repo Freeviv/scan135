@@ -6,9 +6,11 @@
 #include "scan135/error.hpp"
 #include "scan135/image/line_aligner.hpp"
 #include "scan135/image/mirror.hpp"
+#include "scan135/image/toggle_assembler.hpp"
 
 #include <algorithm>
 #include <stdexcept>
+#include <variant>
 
 namespace scan135::device {
 
@@ -29,16 +31,46 @@ constexpr unsigned kScanTables = 3;     // slope tables 0..2: the scan move
 constexpr unsigned kFastTableFirst = 3; // tables 3 and 4: fast moves around the scan
 constexpr unsigned kFastTableSecond = 4;
 
-void check_plan(const genesys::ScanPlan& plan)
+void check_plan(const genesys::ScanPlan& plan, const CalibrationConstants& constants)
 {
-    if (plan.request.dpi != kSupportedDpi || plan.request.infrared ||
-        plan.request.film != genesys::FilmMode::Positive) {
-        throw std::invalid_argument("scan: only 600 dpi positive colour without IR is supported so far");
+    if (plan.request.dpi != kSupportedDpi || plan.request.film != genesys::FilmMode::Positive) {
+        throw std::invalid_argument("scan: only 600 dpi positive colour is supported so far");
     }
-    if (plan.stream_lines == 0 || plan.exposures != 1) {
+    if (plan.stream_lines == 0 || plan.exposures != (plan.request.infrared ? 2U : 1U)) {
         throw std::invalid_argument("scan: the plan has no lines");
     }
+    if (constants.ir_pixel_gain.has_value() != plan.request.infrared) {
+        throw std::invalid_argument(plan.request.infrared
+                                        ? "scan: IR needs the calibration constants of the toggle mode"
+                                        : "scan: toggle mode calibration constants for a scan without IR");
+    }
 }
+
+/// Turns raw stream lines into output lines: LineAligner without IR,
+/// ToggleAssembler with IR.
+class LineAssembler {
+public:
+    explicit LineAssembler(const genesys::ScanPlan& plan) : impl_(make(plan)) {}
+
+    [[nodiscard]] std::optional<image::Line> push(image::Line raw)
+    {
+        return std::visit([&raw](auto& impl) { return impl.push(std::move(raw)); }, impl_);
+    }
+
+private:
+    using Impl = std::variant<image::LineAligner, image::ToggleAssembler>;
+
+    static Impl make(const genesys::ScanPlan& plan)
+    {
+        const std::size_t pixels = plan.geometry.transfer_pixels;
+        if (plan.request.infrared) {
+            return Impl(std::in_place_type<image::ToggleAssembler>, pixels, plan.delays);
+        }
+        return Impl(std::in_place_type<image::LineAligner>, pixels, plan.delays);
+    }
+
+    Impl impl_;
+};
 
 void upload_slope_tables(genesys::Protocol& protocol, const genesys::ScanPlan& plan)
 {
@@ -57,13 +89,15 @@ std::pair<std::size_t, std::size_t> read_image(genesys::Protocol& protocol, cons
 {
     const std::size_t pixels = plan.geometry.transfer_pixels;
     const std::size_t line_bytes = plan.geometry.transfer_line_bytes();
-    image::LineAligner aligner(pixels, plan.delays);
+    const std::size_t per_block = plan.request.infrared ? kLinesPerBlockIr : kLinesPerBlock;
+    const std::size_t channels = scan_channels(plan);
+    LineAssembler assembler(plan);
     detail::wait_for(protocol, kRegStatus, kStatusBufferEmptyBit, false, timing, "the first image data");
 
     std::size_t raw_lines = 0;
     std::size_t output_lines = 0;
     while (raw_lines < plan.stream_lines) {
-        const std::size_t lines = std::min(kLinesPerBlock, plan.stream_lines - raw_lines);
+        const std::size_t lines = std::min(per_block, plan.stream_lines - raw_lines);
         const auto kind = raw_lines == 0 ? genesys::BulkKind::ScanStart : genesys::BulkKind::Read;
         const usb::Bytes block = protocol.bulk_read(lines * line_bytes, kind);
         if (raw) {
@@ -73,10 +107,10 @@ std::pair<std::size_t, std::size_t> read_image(genesys::Protocol& protocol, cons
         const std::size_t per_line = pixels * calib::kChannels;
         for (std::size_t line = 0; line < lines; ++line) {
             const auto first = samples.begin() + static_cast<std::ptrdiff_t>(line * per_line);
-            auto aligned = aligner.push(image::Line(first, first + static_cast<std::ptrdiff_t>(per_line)));
+            auto aligned = assembler.push(image::Line(first, first + static_cast<std::ptrdiff_t>(per_line)));
             if (aligned) {
                 if (options.horizontal_mirror) {
-                    image::mirror_line(*aligned, calib::kChannels);
+                    image::mirror_line(*aligned, channels);
                 }
                 sink(*aligned);
                 ++output_lines;
@@ -88,6 +122,11 @@ std::pair<std::size_t, std::size_t> read_image(genesys::Protocol& protocol, cons
 }
 
 } // namespace
+
+std::size_t scan_channels(const genesys::ScanPlan& plan) noexcept
+{
+    return plan.request.infrared ? image::kChannelsWithIr : image::kChannels;
+}
 
 std::vector<RegisterWrite> scan_static_registers()
 {
@@ -114,7 +153,7 @@ ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& s
                 const CalibrationConstants& constants, const genesys::ScanPlan& plan, const ScanOptions& options,
                 const MotionTiming& timing, const LineSink& sink, const RawSink& raw)
 {
-    check_plan(plan);
+    check_plan(plan, constants);
     if (!sink) {
         throw std::invalid_argument("scan: no line sink");
     }
