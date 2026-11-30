@@ -41,6 +41,9 @@ struct MotionTiming {
     std::chrono::milliseconds settle_delay{500};    ///< INI LoaderDelayTime
     std::chrono::milliseconds move_timeout{10'000}; ///< the longest recorded move took 1.6 s
     std::chrono::milliseconds start_timeout{300};   ///< MOTORENB must appear within this
+    /// Return of the holder after a scan (AGOHOME). recording01: more than 10 s
+    /// after a 10 inch scan; generous, as it depends on the scan length.
+    std::chrono::milliseconds home_timeout{60'000};
 };
 
 /// MotionTiming that really sleeps (std::this_thread::sleep_for).
@@ -71,6 +74,14 @@ struct HolderReport {
 /// running, or a move does not start or end in time (the motor is then
 /// switched off).
 HolderReport feed_holder(genesys::Protocol& protocol, const MotionTiming& timing);
+
+/// Waits until a running motor has stopped (0x101 MOTORENB clear), e.g. while
+/// the holder travels back home after a scan (the scan sets AGOHOME). Returns
+/// at once if the motor is idle. The status is 0xF8 once the holder is home.
+///
+/// Throws ProtocolError (after switching the motor off) if the motor still
+/// runs after MotionTiming::home_timeout.
+HolderReport wait_for_holder_home(genesys::Protocol& protocol, const MotionTiming& timing);
 
 /// Pushes the holder out: 3090 steps with register 0x09 = 0x08 during the move
 /// (probably the direction; 0x02 is the same as for the forward feed). Same

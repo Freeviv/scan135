@@ -5,6 +5,7 @@
 #include "scan135/device/power_on.hpp"
 #include "scan135/error.hpp"
 #include "scan135/image/line_aligner.hpp"
+#include "scan135/image/mirror.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -51,7 +52,8 @@ void upload_slope_tables(genesys::Protocol& protocol, const genesys::ScanPlan& p
 }
 
 std::pair<std::size_t, std::size_t> read_image(genesys::Protocol& protocol, const genesys::ScanPlan& plan,
-                                               const MotionTiming& timing, const LineSink& sink, const RawSink& raw)
+                                               const ScanOptions& options, const MotionTiming& timing,
+                                               const LineSink& sink, const RawSink& raw)
 {
     const std::size_t pixels = plan.geometry.transfer_pixels;
     const std::size_t line_bytes = plan.geometry.transfer_line_bytes();
@@ -73,6 +75,9 @@ std::pair<std::size_t, std::size_t> read_image(genesys::Protocol& protocol, cons
             const auto first = samples.begin() + static_cast<std::ptrdiff_t>(line * per_line);
             auto aligned = aligner.push(image::Line(first, first + static_cast<std::ptrdiff_t>(per_line)));
             if (aligned) {
+                if (options.horizontal_mirror) {
+                    image::mirror_line(*aligned, calib::kChannels);
+                }
                 sink(*aligned);
                 ++output_lines;
             }
@@ -92,9 +97,22 @@ std::vector<RegisterWrite> scan_static_registers()
             {0x91, 0x2A}, {0x92, 0xF8}, {0xAE, 0x00}, {0xAF, 0xFF}, {0xAC, 0x00}, {0xAD, 0x01}, {0x0D, 0x07}};
 }
 
+ScanOptions scan_options(const config::Settings& mode)
+{
+    ScanOptions options;
+    const auto mirror = config::get_int_list(mode, "horizontalmirror");
+    if (mirror) {
+        if (mirror->size() != 1 || ((*mirror)[0] != 0 && (*mirror)[0] != 1)) {
+            throw ConfigError("HorizontalMirror must be 0 or 1");
+        }
+        options.horizontal_mirror = (*mirror)[0] == 1;
+    }
+    return options;
+}
+
 ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
-                const CalibrationConstants& constants, const genesys::ScanPlan& plan, const MotionTiming& timing,
-                const LineSink& sink, const RawSink& raw)
+                const CalibrationConstants& constants, const genesys::ScanPlan& plan, const ScanOptions& options,
+                const MotionTiming& timing, const LineSink& sink, const RawSink& raw)
 {
     check_plan(plan);
     if (!sink) {
@@ -112,8 +130,8 @@ ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& s
     }
 
     const detail::GpioSnapshot gpio = detail::save_gpio_state(protocol);
+    ScanReport report;
     try {
-        ScanReport report;
         report.calibration = detail::run_calibration(protocol, setup, constants, timing);
 
         protocol.write_registers(plan.registers());
@@ -123,13 +141,12 @@ ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& s
         protocol.write_register(kRegScanControl, kScanWithShading);
         protocol.write_register(kRegStart, kStartValue);
 
-        const auto [raw_lines, output_lines] = read_image(protocol, plan, timing, sink, raw);
+        const auto [raw_lines, output_lines] = read_image(protocol, plan, options, timing, sink, raw);
         report.raw_lines = raw_lines;
         report.output_lines = output_lines;
         protocol.end_scan();
         report.status_after = protocol.read_register(kRegStatus);
         detail::finish_session(protocol, gpio);
-        return report;
     }
     catch (...) {
         try {
@@ -144,6 +161,10 @@ ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& s
         }
         throw;
     }
+    // As the Windows driver: lamp off and GPIOs restored while the holder is
+    // still travelling back (AGOHOME); then wait until it is home.
+    report.status_home = wait_for_holder_home(protocol, timing).status;
+    return report;
 }
 
 } // namespace scan135::device

@@ -217,6 +217,42 @@ TEST_F(HolderTest, FailedEjectStillResetsRegister09)
     EXPECT_EQ(scanner.log.back(), "WREG 009=00");
 }
 
+TEST_F(HolderTest, WaitForHomePollsUntilTheMotorStops)
+{
+    // After a scan (recording01/full_size_no_ir and the first hardware scan):
+    // 0xD1 while the holder travels back, 0xF8 once it is home.
+    scanner.reads[kRegStatus] = {0xD1, 0xF1, 0xF1, 0xF8};
+
+    const HolderReport report = wait_for_holder_home(protocol, timing);
+
+    EXPECT_EQ(report.status, 0xF8);
+    EXPECT_THAT(scanner.log, ElementsAre("RREG 101", "RREG 101", "RREG 101", "RREG 101"));
+    EXPECT_EQ(sleeps.size(), 3U);
+}
+
+TEST_F(HolderTest, WaitForHomeReturnsAtOnceWhenIdle)
+{
+    scanner.reads[kRegStatus] = {0xF8};
+    EXPECT_EQ(wait_for_holder_home(protocol, timing).status, 0xF8);
+    EXPECT_TRUE(sleeps.empty());
+}
+
+TEST_F(HolderTest, WaitForHomeTimesOutAndStopsTheMotor)
+{
+    scanner.reads[kRegStatus] = {0xD1}; // never home
+    scanner.reads[kRegMotorControl] = {0x30};
+    timing.home_timeout = std::chrono::milliseconds{150};
+    try {
+        static_cast<void>(wait_for_holder_home(protocol, timing));
+        FAIL() << "expected ProtocolError";
+    }
+    catch (const ProtocolError& e) {
+        EXPECT_THAT(e.what(), HasSubstr("did not return home"));
+    }
+    EXPECT_EQ(scanner.log.back(), "WREG 002=20"); // MTRPWR cleared, AGOHOME kept
+    EXPECT_EQ(sleeps.size(), 10U);                // 150 ms in 15 ms polls
+}
+
 TEST(MotionTiming, DefaultSleepsForReal)
 {
     const MotionTiming timing = default_motion_timing();

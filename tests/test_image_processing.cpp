@@ -1,4 +1,5 @@
 #include "scan135/image/holder_code.hpp"
+#include "scan135/image/mirror.hpp"
 #include "scan135/image/resample.hpp"
 #include "scan135/image/toggle_assembler.hpp"
 
@@ -14,6 +15,39 @@ namespace scan135::image {
 namespace {
 
 using ::testing::ElementsAre;
+
+// --- mirror_line -----------------------------------------------------------------
+
+TEST(MirrorLine, ReversesPixelsButNotChannels)
+{
+    Line line{1, 2, 3, 4, 5, 6, 7, 8, 9};
+    mirror_line(line, 3);
+    EXPECT_THAT(line, ElementsAre(7, 8, 9, 4, 5, 6, 1, 2, 3));
+}
+
+TEST(MirrorLine, EvenPixelCount)
+{
+    Line line{1, 2, 3, 4};
+    mirror_line(line, 1);
+    EXPECT_THAT(line, ElementsAre(4, 3, 2, 1));
+}
+
+TEST(MirrorLine, EmptyAndSinglePixelStayUnchanged)
+{
+    Line empty;
+    mirror_line(empty, 3);
+    EXPECT_TRUE(empty.empty());
+    Line one{1, 2, 3};
+    mirror_line(one, 3);
+    EXPECT_THAT(one, ElementsAre(1, 2, 3));
+}
+
+TEST(MirrorLine, RejectsBadSizes)
+{
+    Line line{1, 2, 3, 4};
+    EXPECT_THROW(mirror_line(line, 3), std::invalid_argument);
+    EXPECT_THROW(mirror_line(line, 0), std::invalid_argument);
+}
 
 // --- downscale_line ------------------------------------------------------------
 

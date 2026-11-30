@@ -326,6 +326,7 @@ int cmd_scan(const std::string& ini_path, const std::string& out_path, std::stri
     const auto constants = dev::calibration_constants(mode);
     const auto setup = dev::calibration_setup_registers(mode);
     const auto plan = scan135::genesys::plan_scan({600, scan135::genesys::FilmMode::Positive, false, *lines});
+    const auto options = dev::scan_options(mode);
 
     std::ofstream image(out_path, std::ios::binary);
     std::ofstream raw(out_path + ".raw", std::ios::binary);
@@ -355,13 +356,16 @@ int cmd_scan(const std::string& ini_path, const std::string& out_path, std::stri
     scan135::genesys::Protocol protocol(*transport);
     std::cout << "calibrating and scanning " << *lines << " lines at 600 dpi (" << plan.stream_lines
               << " raw lines, " << plan.stream_bytes() / 1024 << " KiB)" << '\n' << std::flush;
-    const auto report = dev::scan(protocol, setup, constants, plan, dev::default_motion_timing(), sink, raw_sink);
+    const auto report =
+        dev::scan(protocol, setup, constants, plan, options, dev::default_motion_timing(), sink, raw_sink);
     std::cout << "gain codes " << triple(report.calibration.gain_codes) << ", scan offsets "
               << triple(report.calibration.scan_offsets) << '\n'
               << "read " << report.raw_lines << " raw lines, wrote " << report.output_lines << " lines to " << out_path
-              << " (" << plan.geometry.transfer_pixels << " px wide, not mirrored), raw stream to " << out_path
-              << ".raw\n"
-              << "status after the scan: " << hex(report.status_after, 2) << '\n';
+              << " (" << plan.geometry.transfer_pixels << " px wide, "
+              << (options.horizontal_mirror ? "mirrored" : "not mirrored") << "), raw stream to " << out_path
+              << ".raw (as read)\n"
+              << "status after the scan: " << hex(report.status_after, 2)
+              << ", holder home: " << hex(report.status_home, 2) << '\n';
     return kExitOk;
 }
 

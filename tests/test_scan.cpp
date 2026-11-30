@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <string>
 #include <vector>
@@ -51,8 +52,17 @@ protected:
     CalibrationConstants constants;
     std::vector<genesys::RegisterWrite> setup{{0x01, 0x22}};
     genesys::ScanPlan plan = genesys::plan_scan({600, genesys::FilmMode::Positive, false, 200});
+    ScanOptions options;
     std::vector<std::vector<std::uint16_t>> lines;
-    LineSink sink = [this](const std::vector<std::uint16_t>& line) { lines.push_back(line); };
+    /// 0x101 from the last line on, as on the hardware: 0xD5 after the scan,
+    /// 0xD1/0xF1 while the holder travels back (AGOHOME), 0xF8 once home.
+    std::deque<std::uint8_t> status_after_scan{0xD5, 0xD1, 0xF1, 0xF8};
+    LineSink sink = [this](const std::vector<std::uint16_t>& line) {
+        lines.push_back(line);
+        if (lines.size() == plan.request.lines) {
+            scanner.reads[kRegStatus] = status_after_scan;
+        }
+    };
 
     void SetUp() override
     {
@@ -110,7 +120,7 @@ TEST_F(ScanTest, ReadsBlocksAndAlignsLines)
 {
     queue_calibration();
     queue_scan();
-    const ScanReport report = scan(protocol, setup, constants, plan, timing, sink);
+    const ScanReport report = scan(protocol, setup, constants, plan, options, timing, sink);
 
     EXPECT_EQ(plan.stream_lines, 204U); // 200 lines + 4 colour delay
     EXPECT_EQ(report.raw_lines, 204U);
@@ -133,11 +143,73 @@ TEST_F(ScanTest, ReadsBlocksAndAlignsLines)
     EXPECT_THAT(scanner.log, Contains("BULKHDR idx=0000 addr=10000000 len=" + std::to_string(2 * 864 * 6)));
 }
 
+TEST_F(ScanTest, MirrorsLinesWhenAsked)
+{
+    queue_calibration();
+    // Sample = 10 * x + channel, the same on every line.
+    const std::size_t width = plan.geometry.transfer_pixels;
+    std::size_t line = 0;
+    while (line < plan.stream_lines) {
+        const std::size_t n = std::min(kLinesPerBlock, plan.stream_lines - line);
+        scanner.bulk_responses.push_back(image(width, n, [](std::size_t x, std::size_t c, std::size_t) {
+            return static_cast<std::uint16_t>((10 * x) + c);
+        }));
+        line += n;
+    }
+    options.horizontal_mirror = true;
+    static_cast<void>(scan(protocol, setup, constants, plan, options, timing, sink));
+    ASSERT_EQ(lines.at(0).size(), 3 * width);
+    // Last pixel first, channel order kept.
+    EXPECT_EQ(lines[0][0], 10 * (width - 1));
+    EXPECT_EQ(lines[0][1], (10 * (width - 1)) + 1);
+    EXPECT_EQ(lines[0][2], (10 * (width - 1)) + 2);
+    EXPECT_EQ(lines[0][(3 * width) - 3], 0);
+    EXPECT_EQ(lines[0][(3 * width) - 1], 2);
+}
+
+TEST_F(ScanTest, WaitsUntilTheHolderIsHome)
+{
+    queue_calibration();
+    queue_scan();
+    const ScanReport report = scan(protocol, setup, constants, plan, options, timing, sink);
+    EXPECT_EQ(report.status_after, 0xD5);
+    EXPECT_EQ(report.status_home, 0xF8);
+    // The lamp goes off and the GPIOs are restored first, then 0x101 is polled.
+    const auto restore = std::find(scanner.log.rbegin(), scanner.log.rend(), "WREG 032=8f");
+    ASSERT_NE(restore, scanner.log.rend());
+    EXPECT_EQ(std::count(scanner.log.rbegin(), restore, std::string("RREG 101")), 3); // D1, F1, F8
+    EXPECT_EQ(scanner.log.back(), "RREG 101");
+}
+
+TEST_F(ScanTest, HolderNotReturningIsAnError)
+{
+    queue_calibration();
+    queue_scan();
+    status_after_scan = {0xD5, 0xD1}; // motor never stops
+    scanner.reads[0x02] = {0x30};
+    timing.home_timeout = std::chrono::milliseconds{30};
+    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, plan, options, timing, sink)), ProtocolError);
+    EXPECT_EQ(last_lamp_write(), "WREG 003=00");
+    EXPECT_EQ(scanner.log.back(), "WREG 002=20");
+}
+
+TEST(ScanOptionsTest, ReadsHorizontalMirror)
+{
+    config::Settings mode;
+    EXPECT_FALSE(scan_options(mode).horizontal_mirror);
+    mode["horizontalmirror"] = std::string("1");
+    EXPECT_TRUE(scan_options(mode).horizontal_mirror);
+    mode["horizontalmirror"] = std::string("0");
+    EXPECT_FALSE(scan_options(mode).horizontal_mirror);
+    mode["horizontalmirror"] = std::string("2");
+    EXPECT_THROW(static_cast<void>(scan_options(mode)), ConfigError);
+}
+
 TEST_F(ScanTest, StartsWithShadingAndMotorAndEndsCleanly)
 {
     queue_calibration();
     queue_scan();
-    static_cast<void>(scan(protocol, setup, constants, plan, timing, sink));
+    static_cast<void>(scan(protocol, setup, constants, plan, options, timing, sink));
     const auto pos = [this](const std::string& line) {
         return std::find(scanner.log.begin(), scanner.log.end(), line) - scanner.log.begin();
     };
@@ -150,14 +222,14 @@ TEST_F(ScanTest, StartsWithShadingAndMotorAndEndsCleanly)
     // End-of-scan command, then lamp off and the GPIO state restored.
     EXPECT_THAT(scanner.log, Contains("OUT 008d/0000"));
     EXPECT_EQ(last_lamp_write(), "WREG 003=00");
-    EXPECT_EQ(scanner.log.back(), "WREG 032=8f");
+    EXPECT_THAT(scanner.log, Contains("WREG 032=8f"));
 }
 
 TEST_F(ScanTest, InterruptedScanStillSwitchesLampOff)
 {
     queue_calibration();
     // No scan data: the first block read comes back short.
-    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, plan, timing, sink)), Error);
+    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, plan, options, timing, sink)), Error);
     EXPECT_THAT(scanner.log, Contains("OUT 008d/0000"));
     EXPECT_EQ(last_lamp_write(), "WREG 003=00");
 }
@@ -165,14 +237,15 @@ TEST_F(ScanTest, InterruptedScanStillSwitchesLampOff)
 TEST_F(ScanTest, RefusesWithoutHolder)
 {
     scanner.reads[kRegGpioInputs] = {0xFF};
-    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, plan, timing, sink)), ProtocolError);
+    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, plan, options, timing, sink)), ProtocolError);
     EXPECT_THAT(scanner.log, Not(Contains("WREG 003=30")));
 }
 
 TEST_F(ScanTest, RefusesOtherModesBeforeTouchingTheDevice)
 {
     const auto other = genesys::plan_scan({1200, genesys::FilmMode::Positive, true, 100});
-    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, other, timing, sink)), std::invalid_argument);
+    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, other, options, timing, sink)),
+                 std::invalid_argument);
     EXPECT_TRUE(scanner.log.empty());
 }
 

@@ -196,6 +196,21 @@ HolderReport feed_holder(genesys::Protocol& protocol, const MotionTiming& timing
     return report;
 }
 
+HolderReport wait_for_holder_home(genesys::Protocol& protocol, const MotionTiming& timing)
+{
+    for (std::chrono::milliseconds elapsed{0};; elapsed += timing.poll_interval) {
+        const std::uint8_t status = protocol.read_register(kRegStatus);
+        if ((status & kStatusMotorEnabled) == 0) {
+            return HolderReport{status};
+        }
+        if (elapsed >= timing.home_timeout) {
+            stop_motor(protocol);
+            throw ProtocolError("the holder did not return home in time; motor switched off");
+        }
+        timing.sleep(timing.poll_interval);
+    }
+}
+
 HolderReport eject_holder(genesys::Protocol& protocol, const MotionTiming& timing)
 {
     require_holder_inside(protocol);

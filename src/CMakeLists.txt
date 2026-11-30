@@ -14,6 +14,7 @@ add_library(scan135_core
     image/toggle_assembler.cpp
     image/holder_code.cpp
     image/line_aligner.cpp
+    image/mirror.cpp
     device/power_on.cpp
     device/holder.cpp
     device/events.cpp

@@ -372,8 +372,15 @@ The driver also dumps all registers before starting; that read is skipped.
 - **After the scan the holder returns by itself**: the scan block sets 0x02 = 0x30 = MTRPWR | **AGOHOME** (SANE GL124),
   so at the end of the scan the ASIC drives the holder back to the home position. Status right after the scan:
   0xD1 (motor on), once home 0xF8, as in the recording. `eject` (3090 steps) then brings it out **at the front**
-  (confirmed by the user). `scan()` returns while the holder is still travelling back; `eject` must wait until
-  bit 0 of 0x101 clears (it refuses while the motor runs).
+  (confirmed by the user). The Windows driver switches the lamp off and restores the GPIOs right away and only notices
+  the return through its idle polling (recording01: still 0xF1 10 s after the scan, 0xF8 at the next status read
+  21 s after it). `scan()` does the same and then polls 0x101 until MOTORENB clears (`wait_for_holder_home()`, 60 s
+  timeout, then motor off), so `eject` can follow directly.
+- **Horizontal mirror**: the model file sets `HorizontalMirror=1`; `scan()` reverses the pixel order of every aligned
+  line (`scan_options()`), the `.raw` stream stays as read. **Checked on the hardware 2026-11-30**: with the mirror
+  the empty 6-frame strip holder looks as seen from the top (user). Same run: `scan` returned with 0xF8 after 43.7 s
+  (~18 s of it the holder's return), `eject` worked right after. The strip holder head shows four code holes (the
+  slide holder: one).
 
 ## Per-model config: `Scanapi_07b3_1436.ini` (gold mine — reuse at runtime)
 - `"0"=hex:` default ASIC register table (reg,val pairs); `"114"`,`"115"` etc. = individual regs;
