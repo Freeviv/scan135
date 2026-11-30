@@ -287,6 +287,15 @@ Files: `recording04/{1200,1800,2400}dpi_positive_ir.pcapng.gz` (no `scan_sequenc
   register writes); `scan135ctl init <ini> --older-driver-sequence` uses the older one (116). Both verified on the
   scanner (status 0xD0 afterwards).
 
+## Recording05 (2026-11-30): positive without IR at 1200/1800/2400 dpi (newer software)
+Files: `recording05/{1200,1800,2400}dpi_positive_no_ir.pcapng[.gz]` (no `scan_sequence.txt`).
+- Final scan vs the IR sweep at the same resolution: 0x2B (0x13 / 0x17 / 0x26 vs 0x0D / 0x10 / 0x1B),
+  0x28..0x2A (+44), LINCNT, 0xA5/0xAB (acceleration entries 35 / 18 / 11, as `plan_scan()` computes), the IR flags
+  (0x0C = 00, 0x19 = 00), 0x32 = 95 instead of bd, and the visible segment table (0xD0..0xF8). Nothing else.
+- Power-on: same as recording04 except **0x91/0x92 = 2a f8** (recording04: 00 00). The newer driver's extra block
+  is its cached copy of the motor registers, not a fixed table. `init` writes 0 there; every move and the scan set
+  these registers before using them.
+
 ## Scan planning (derived 2026-11-29 from all recordings) → `genesys::plan_scan()`
 Final-scan registers that the Windows driver computes, next to the static ones from the INI. Each rule below matches
 **every** captured final scan: 600 dpi with and without IR, negative, the 1200–7200 dpi IR sweep and 7200 dpi without
@@ -300,9 +309,9 @@ IR. `tests/test_scan_plan.cpp` checks every case.
   6, 4, 3, 2, 1).
 - **0x28..0x2A = 10807 + 44·(no IR) + transferred_px / k**, k = 4 for ≤1800 dpi (binned) and 2 for ≥2400 dpi. The
   negative window's extra 12 px at 600 dpi add 3, as predicted.
-- **0x2B**: no formula found. It is deterministic per mode (600: 0x10 no IR / 0x0A IR; 1200 IR 0x0D; 1800 IR 0x10;
-  2400/3600 IR 0x1B; 7200: 0x2E / 0x26) and only changes between calibration steps, which may hint at a buffer/timing
-  meaning. **Not captured without IR at 1200–3600 dpi** → `plan_scan()` refuses those combinations for now.
+- **0x2B**: no formula found. It is deterministic per mode (no IR / IR: 600 0x10 / 0x0A; 1200 0x13 / 0x0D; 1800 0x17 /
+  0x10; 2400 0x26 / 0x1B; 3600 ? / 0x1B; 7200 0x2E / 0x26) and only changes between calibration steps, which may hint
+  at a buffer/timing meaning. **3600 dpi without IR is not captured** → `plan_scan()` refuses only that combination.
 - **0xD0..0xF8**: independent of resolution, one of two fixed sets. No IR: D0/D1/D2 = 0A/0A/0A, six segments of 2712
   from 104 to 16381. IR: D0/D1 = 0A/1A (no D2), segments of 2701 from 168 to 16379. F8 = 05.
 - **LINCNT** (0x25..0x27): Windows programs 10·dpi + margin per exposure (×2 for IR) and stops early with 0x8D.
@@ -398,5 +407,7 @@ Still open — to record or check (USBPcap with full snaplen, **plus a `scan_seq
   holder). Partial scans will be planned by us from the holder top edge + `FilmSetting.ini` frame positions.
 - Done: IR order, negative mode, holder codes (confirmed by the user: tape covered only the picture windows, so
   slide holder = 1 code hole, strip holder = 4), colour offsets at all resolutions, gray modes, insert/eject.
-- **B. Register 0x2B without IR**: one positive scan **without IR** at each of 1200, 1800 and 2400 dpi (3600 is
-  likely the same as 2400). Fills the remaining 0x2B values and checks the "+44 without IR" rule for 0x28..0x2A.
+- ~~**B. Register 0x2B without IR**~~ → **answered 2026-11-30** by recording05 (positive, no IR, 1200/1800/2400 dpi):
+  0x2B = **0x13 / 0x17 / 0x26**, and 0x28..0x2A = the IR value **+ 44** at all three resolutions, so the "+44 without
+  IR" rule holds. `plan_scan()` now accepts these; only **3600 dpi without IR** stays refused (not captured; with IR
+  2400 and 3600 share 0x2B, without IR that is unconfirmed). One more recording would settle it.

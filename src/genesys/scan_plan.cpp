@@ -89,10 +89,15 @@ struct Reg2bEntry {
     std::uint8_t value;
 };
 // Captured final-scan values (positive and negative identical at 600 dpi).
-constexpr std::array<Reg2bEntry, 8> kReg2b{{{600, false, 0x10},
+// 3600 dpi without IR is not captured: with IR 2400 and 3600 are equal, but
+// without IR that is not confirmed, so it stays refused.
+constexpr std::array<Reg2bEntry, 11> kReg2b{{{600, false, 0x10},
                                             {600, true, 0x0A},
+                                            {1200, false, 0x13},
                                             {1200, true, 0x0D},
+                                            {1800, false, 0x17},
                                             {1800, true, 0x10},
+                                            {2400, false, 0x26},
                                             {2400, true, 0x1B},
                                             {3600, true, 0x1B},
                                             {7200, false, 0x2E},

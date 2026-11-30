@@ -12,7 +12,7 @@ namespace {
 
 using ::testing::ElementsAre;
 
-/// Values the Windows driver programmed for the final scan (recording00..03).
+/// Values the Windows driver programmed for the final scan (recording00..03, 05).
 struct CapturedScan {
     const char* name;
     unsigned dpi;
@@ -43,6 +43,9 @@ INSTANTIATE_TEST_SUITE_P(
                       CapturedScan{"600_negative", 600, FilmMode::Negative, false, 0x2B3E, 0x10, 1166, 117},
                       CapturedScan{"600_ir", 600, FilmMode::Positive, true, 0x2B0F, 0x0A, 2333, 35},
                       CapturedScan{"1200_ir", 1200, FilmMode::Positive, true, 0x2BE7, 0x0D, 4666, 11},
+                      CapturedScan{"1200_noir", 1200, FilmMode::Positive, false, 0x2C13, 0x13, 2333, 35},
+                      CapturedScan{"1800_noir", 1800, FilmMode::Positive, false, 0x2CEB, 0x17, 3500, 18},
+                      CapturedScan{"2400_noir", 2400, FilmMode::Positive, false, 0x3483, 0x26, 4666, 11},
                       CapturedScan{"1800_ir", 1800, FilmMode::Positive, true, 0x2CBF, 0x10, 7000, 6},
                       CapturedScan{"2400_ir", 2400, FilmMode::Positive, true, 0x3457, 0x1B, 9333, 4},
                       CapturedScan{"3600_ir", 3600, FilmMode::Positive, true, 0x3457, 0x1B, 14000, 3},
@@ -150,11 +153,8 @@ TEST(ScanPlan, RejectsInvalidRequests)
 
 TEST(ScanPlan, UncapturedRegister0x2bIsRefused)
 {
-    // No capture without IR at 1200..3600 dpi yet.
-    for (const unsigned dpi : {1200U, 1800U, 2400U, 3600U}) {
-        EXPECT_THROW(static_cast<void>(plan_scan({dpi, FilmMode::Positive, false, 100})), std::invalid_argument)
-            << dpi;
-    }
+    // 3600 dpi without IR has not been captured.
+    EXPECT_THROW(static_cast<void>(plan_scan({3600, FilmMode::Positive, false, 100})), std::invalid_argument);
 }
 
 }  // namespace
