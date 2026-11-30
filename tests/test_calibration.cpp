@@ -332,8 +332,9 @@ struct ModeCase {
     std::vector<ReadRegisters> reads;
 };
 
-/// Values from recording05 (1200 dpi), recording03 (negative 600 dpi) and the
-/// recording02 sweep (2400 dpi with IR), decoded per read.
+/// Values from recording05 (1200 dpi), recording03 (negative 600 dpi),
+/// recording00 (7200 dpi) and the recording02 sweep (2400 dpi with IR),
+/// decoded per read.
 const std::vector<ModeCase>& mode_cases()
 {
     static const std::vector<ModeCase> cases{
@@ -353,6 +354,14 @@ const std::vector<ModeCase>& mode_cases()
           {2, 1, 12147, 31, 1200, 5219, 0, 1},
           {5, 128, 11070, -1, 200, 5291, 0, 1}, // 0x2B of the dark read varies between sessions
           {6, 128, 11070, 7, 200, 5291, 0, 11}}},
+        {"positive_7200",
+         {7200, genesys::FilmMode::Positive, false, 1},
+         10368,
+         126384,
+         {{0, 1, 11107, 3, 1200, 547, 0, 1},
+          {2, 1, 16035, 61, 1200, 10403, 0, 1},
+          {5, 128, 16035, 61, 1200, 10403, 2, 1},
+          {6, 128, 16035, 61, 1200, 10403, 2, 3}}},
         {"positive_2400_ir",
          {2400, genesys::FilmMode::Positive, true, 1},
          5184,
@@ -396,7 +405,9 @@ protected:
             return [v](std::size_t x, std::size_t, std::size_t) { return x < 6 ? std::uint16_t{40} : v; };
         };
         const std::size_t w = c.shading_width;
-        for (const auto& read : {probe(3000), probe(5540), image(5184, 1, flat(26000)), probe(6000), probe(11080)}) {
+        const std::size_t gain_width = mode.dpi == 7200 ? 10368 : 5184; // both CCD rows at 7200 dpi
+        for (const auto& read :
+             {probe(3000), probe(5540), image(gain_width, 1, flat(26000)), probe(6000), probe(11080)}) {
             scanner.bulk_responses.push_back(repeated_lines(read, read.size() / 6, exposures));
         }
         for (const std::uint16_t level : std::array<std::uint16_t, 3>{500, 54000, 40000}) {
@@ -471,7 +482,7 @@ INSTANTIATE_TEST_SUITE_P(RecordedModes, CalibrationModeTest, ::testing::ValuesIn
 
 TEST_F(CalibrationTest, RefusesUnsupportedModesBeforeTouchingTheDevice)
 {
-    mode.dpi = 7200;
+    mode.dpi = 300;
     EXPECT_THROW(static_cast<void>(calibrate(protocol, setup, constants, mode, timing)), std::invalid_argument);
     mode.dpi = 3600; // without IR: not captured
     EXPECT_THROW(static_cast<void>(calibrate(protocol, setup, constants, mode, timing)), std::invalid_argument);

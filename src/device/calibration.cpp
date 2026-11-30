@@ -100,28 +100,29 @@ constexpr BlockTemplates kToggleBlocks{kToggleSegmentBlock,   kToggleOffsetReadB
                                        kOffsetReadAgainBlock, kToggleDarkReadBlock,   kToggleWhiteReadBlock};
 
 constexpr std::size_t kOffsetReadWidth = 512;
-constexpr std::size_t kGainReadWidth = 5184;
+constexpr std::size_t kGainReadWidth = 5184; // both CCD rows at 7200 dpi: twice as wide
 
-/// Values of the shading reads that are recorded per resolution, not computed
-/// (recording01..05; positive and negative alike). 0x2B of the dark read even
-/// differs between sessions of the same mode; one recorded value is used.
+/// Values of the calibration reads that are recorded per resolution, not
+/// computed (recording00..05; positive and negative alike). 0x2B of the dark
+/// read even differs between sessions of the same mode; one recorded value is used.
 struct ShadingReadValues {
     unsigned dpi;
-    std::uint8_t reg_0x1d;     ///< 0 binned, 1 at 2400/3600 dpi
+    std::uint8_t reg_0x1d;     ///< 0 binned, 1 at 2400/3600, 2 at 7200 dpi
     std::uint8_t dark_0x2b;    ///< without IR
     std::uint8_t dark_0x2b_ir; ///< with IR
     std::uint8_t white_0x2b;
     std::uint8_t white_acceleration; ///< 0xA4/A5 and 0xAA/AB of the white read
+    std::uint8_t gain_0x2b;          ///< 0x2B of the gain read
 };
-constexpr std::array<ShadingReadValues, 5> kShadingReadValues{{{600, 0, 0x01, 0x06, 0x07, 0x0B},
-                                                               {1200, 0, 0x0B, 0x0B, 0x0D, 0x0B},
-                                                               {1800, 0, 0x10, 0x10, 0x13, 0x0B},
-                                                               {2400, 1, 0x1F, 0x1F, 0x1F, 0x04},
-                                                               {3600, 1, 0x1F, 0x1F, 0x1F, 0x04}}};
-// 0x2B of the probe and gain reads (newer driver, recording03..05; the same at
-// every resolution).
+constexpr std::array<ShadingReadValues, 6> kShadingReadValues{{{600, 0, 0x01, 0x06, 0x07, 0x0B, 0x1F},
+                                                               {1200, 0, 0x0B, 0x0B, 0x0D, 0x0B, 0x1F},
+                                                               {1800, 0, 0x10, 0x10, 0x13, 0x0B, 0x1F},
+                                                               {2400, 1, 0x1F, 0x1F, 0x1F, 0x04, 0x1F},
+                                                               {3600, 1, 0x1F, 0x1F, 0x1F, 0x04, 0x1F},
+                                                               {7200, 2, 0x3D, 0x3D, 0x3D, 0x03, 0x3D}}};
+// 0x2B of the probe reads (newer driver, recording03..05; the same at every
+// resolution).
 constexpr std::uint8_t kProbe0x2b = 0x03;
-constexpr std::uint8_t kGain0x2b = 0x1F;
 
 // Registers and values used around the reads.
 constexpr std::uint16_t kRegScanControl = 0x01; // bit0 SCAN, bit1 shading area?, bit5 shading
@@ -357,6 +358,7 @@ struct ModeBlocks {
     std::vector<RegisterWrite> offset_again;
     std::vector<RegisterWrite> dark;
     std::vector<RegisterWrite> white;
+    std::size_t gain_width{};    ///< pixels of the gain read (the whole CCD line)
     std::size_t shading_width{}; ///< pixels of the shading reads = of the scan
 };
 
@@ -390,8 +392,13 @@ ModeBlocks mode_blocks(const genesys::ScanRequest& mode)
     blocks.segments = parse_block(t.segments);
     blocks.offset =
         with_values(t.offset, line_values(exposures, genesys::line_length(mode.dpi, ir, kOffsetReadWidth), kProbe0x2b));
-    blocks.gain =
-        with_values(t.gain, line_values(exposures, genesys::line_length(mode.dpi, ir, kGainReadWidth), kGain0x2b));
+    // The gain read covers the whole CCD line: at 7200 dpi both staggered rows.
+    blocks.gain_width = geometry.staggered ? 2 * kGainReadWidth : kGainReadWidth;
+    auto gain = line_values(exposures, genesys::line_length(mode.dpi, ir, blocks.gain_width), entry->gain_0x2b);
+    if (geometry.staggered) {
+        append_big_endian(gain, 0x85, geometry.end_pixel, 3);
+    }
+    blocks.gain = with_values(t.gain, gain);
     blocks.offset_again = parse_block(t.offset_again);
 
     std::vector<RegisterWrite> window;
@@ -502,10 +509,10 @@ CalibrationResult run(genesys::Protocol& protocol, const std::vector<RegisterWri
     // 2. gains
     write_afe_offsets(protocol, result.first_zero_offsets);
     const auto gain_samples =
-        acquire(protocol, blocks.segments, blocks.gain, kGainReadWidth * 6 * exposures, false, timing);
+        acquire(protocol, blocks.segments, blocks.gain, blocks.gain_width * 6 * exposures, false, timing);
     for (std::size_t c = 0; c < calib::kChannels; ++c) {
         result.gain_levels[c] = calib::lit_percentile95(
-            calib::channel_of_line(gain_samples, kGainReadWidth, visible, c), calib::kLitThreshold);
+            calib::channel_of_line(gain_samples, blocks.gain_width, visible, c), calib::kLitThreshold);
         if (result.gain_levels[c] <= 0) {
             throw std::runtime_error("calibration: no light reaches the sensor (gain read is dark)");
         }

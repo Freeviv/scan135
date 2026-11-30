@@ -18,7 +18,7 @@ constexpr std::size_t kBlue = 2;
 
 std::size_t ChannelDelays::max() const noexcept
 {
-    return std::max({red, green, blue});
+    return std::max({red, green, blue}) + odd_pixels;
 }
 
 ChannelDelays channel_delays(int line_space, unsigned hw_dpi, unsigned scan_dpi)
@@ -70,15 +70,13 @@ std::optional<Line> LineAligner::push(Line raw)
         return std::nullopt;
     }
 
-    const Line& red = window_[delays_.red];
-    const Line& green = window_[delays_.green];
-    const Line& blue = window_[delays_.blue];
     Line out(pixels_per_line_ * kChannels);
     for (std::size_t x = 0; x < pixels_per_line_; ++x) {
         const std::size_t base = x * kChannels;
-        out[base + kRed] = red[base + kRed];
-        out[base + kGreen] = green[base + kGreen];
-        out[base + kBlue] = blue[base + kBlue];
+        const std::size_t extra = (x % 2 == 1) ? delays_.odd_pixels : 0;
+        out[base + kRed] = window_[delays_.red + extra][base + kRed];
+        out[base + kGreen] = window_[delays_.green + extra][base + kGreen];
+        out[base + kBlue] = window_[delays_.blue + extra][base + kBlue];
     }
     window_.pop_front();
     return out;

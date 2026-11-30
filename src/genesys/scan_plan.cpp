@@ -11,6 +11,8 @@ namespace {
 constexpr unsigned kMotorDpi = 3600;  // INI MotorDPI
 constexpr unsigned kLineTime = 7000;
 constexpr unsigned kStaggeredLineTimeFactor = 2;
+// INI StaggeredLine: the odd pixels of a 7200 dpi line lag 4 lines (measured).
+constexpr std::size_t kStaggeredLines = 4;
 constexpr int kLineSpace = -24;  // INI LineSpace (7200 dpi units)
 constexpr unsigned kHwDpi = 7200;
 constexpr std::size_t kAreaPageInches = 10;  // INI AreaPage = 72000 lines at 7200 dpi
@@ -200,6 +202,9 @@ ScanPlan plan_scan(const ScanRequest& request)
 
     plan.exposures = request.infrared ? 2 : 1;
     plan.delays = image::channel_delays(kLineSpace, kHwDpi, request.dpi);
+    if (plan.geometry.staggered) {
+        plan.delays.odd_pixels = kStaggeredLines;
+    }
     plan.lincnt = static_cast<std::uint32_t>(plan.exposures * (request.lines + plan.delays.max()));
     plan.stream_lines = plan.lincnt;
 

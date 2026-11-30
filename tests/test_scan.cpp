@@ -348,14 +348,44 @@ TEST(ScanModes, LinesPerBlockAsRecorded)
     EXPECT_EQ(per_block(1800, FilmMode::Positive, false), 33U);
     EXPECT_EQ(per_block(2400, FilmMode::Positive, false), 16U);
     EXPECT_EQ(per_block(3600, FilmMode::Positive, true), 16U);
+    EXPECT_EQ(per_block(7200, FilmMode::Positive, false), 8U);
+    EXPECT_EQ(per_block(7200, FilmMode::Positive, true), 8U);
 }
 
-TEST_F(ScanTest, RefusesSevenThousandTwoHundredDpi)
+TEST_F(ScanTest, SevenThousandTwoHundredDpiRealignsTheStaggeredRows)
 {
-    const auto other = genesys::plan_scan({7200, genesys::FilmMode::Positive, false, 10});
-    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, other, options, timing, sink)),
-                 std::invalid_argument);
-    EXPECT_TRUE(scanner.log.empty());
+    plan = genesys::plan_scan({7200, genesys::FilmMode::Positive, false, 3});
+    ASSERT_EQ(plan.geometry.transfer_pixels, 10368U);
+    ASSERT_EQ(plan.delays.odd_pixels, 4U);
+    ASSERT_EQ(lines_per_block(plan), 8U);
+    EXPECT_EQ(plan.stream_lines, 3U + 48U + 4U);
+    // Gain read and shading reads of the 7200 dpi width.
+    queue_calibration(10368);
+    scanner.bulk_responses[2] = image(10368, 1, [](std::size_t x, std::size_t, std::size_t) {
+        return x < 6 ? std::uint16_t{500} : std::uint16_t{26000};
+    });
+    // Sample = raw line number, so each output sample tells which line it came from.
+    const std::size_t width = plan.geometry.transfer_pixels;
+    std::size_t line = 0;
+    while (line < plan.stream_lines) {
+        const std::size_t n = std::min(lines_per_block(plan), plan.stream_lines - line);
+        const std::size_t first = line;
+        scanner.bulk_responses.push_back(image(width, n, [first](std::size_t, std::size_t, std::size_t l) {
+            return static_cast<std::uint16_t>(first + l);
+        }));
+        line += n;
+    }
+    const ScanReport report = scan(protocol, setup, constants, plan, options, timing, sink);
+    EXPECT_EQ(report.output_lines, 3U);
+    ASSERT_EQ(lines.at(0).size(), 10368U * 3);
+    // Output line 0: R/G/B of the even pixels from raw lines 48/24/0, of the
+    // odd pixels 4 lines later.
+    EXPECT_EQ(lines[0][0], 48);
+    EXPECT_EQ(lines[0][1], 24);
+    EXPECT_EQ(lines[0][2], 0);
+    EXPECT_EQ(lines[0][3], 52);
+    EXPECT_EQ(lines[0][4], 28);
+    EXPECT_EQ(lines[0][5], 4);
 }
 
 TEST(ScanOptionsTest, ReadsHorizontalMirror)

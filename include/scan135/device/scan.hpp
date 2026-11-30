@@ -15,11 +15,12 @@
 /// A complete scan as the Windows driver does it: calibration, then without
 /// switching the lamp off the scan itself (recording01/full_size_no_ir).
 ///
-/// Supported: colour at 600, 1200, 1800, 2400 and 3600 dpi, positive and
+/// Supported: colour at 600, 1200, 1800, 2400, 3600 and 7200 dpi, positive and
 /// negative film, without IR or with IR (toggle mode: the stream alternates
-/// between an IR and a visible exposure); not 7200 dpi (staggered CCD rows) and
-/// not 3600 dpi without IR (not captured, plan_scan() refuses it). Negative
-/// film is delivered as scanned (not inverted).
+/// between an IR and a visible exposure); not 3600 dpi without IR (not
+/// captured, plan_scan() refuses it). At 7200 dpi the line interleaves two
+/// staggered CCD rows, realigned with ChannelDelays::odd_pixels. Negative film
+/// is delivered as scanned (not inverted).
 ///
 /// The scan moves the holder through the scanner by the planned number of
 /// lines (6 motor steps per line at 600 dpi); the holder passes out at the back

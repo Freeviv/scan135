@@ -13,9 +13,9 @@
 #include <vector>
 
 /// Calibration of the 135i, as the Windows driver does it before a scan
-/// (NOTES.md, "Calibration"). Implemented for colour at 600..3600 dpi,
-/// positive and negative film, without and with IR (toggle mode); not 7200 dpi
-/// and not 3600 dpi without IR (not captured). The register blocks of the reads
+/// (NOTES.md, "Calibration"). Implemented for colour at 600..7200 dpi,
+/// positive and negative film, without and with IR (toggle mode); not 3600 dpi
+/// without IR (not captured). The register blocks of the reads
 /// are the ones recorded at 600 dpi (recording01) with the mode-dependent values
 /// replaced (resolution, window, line count and length, 0x2B, acceleration),
 /// as all captures 600..3600 dpi show; all values computed by the driver are

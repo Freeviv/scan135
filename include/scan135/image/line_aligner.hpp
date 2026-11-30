@@ -30,12 +30,18 @@ struct ChannelDelays {
     std::size_t red{};
     std::size_t green{};
     std::size_t blue{};
+    /// Extra lag of the odd pixels (x = 1, 3, ...) in all channels. At 7200 dpi
+    /// the line interleaves two staggered CCD rows: the odd pixels see a scene
+    /// line 4 lines after the even ones (INI StaggeredLine = 4; measured on the
+    /// recording02 7200 dpi scan, NOTES.md). 0 at the other resolutions.
+    std::size_t odd_pixels{};
 
+    /// Largest total lag (a channel plus odd_pixels).
     [[nodiscard]] std::size_t max() const noexcept;
 
     friend bool operator==(const ChannelDelays& a, const ChannelDelays& b) noexcept
     {
-        return a.red == b.red && a.green == b.green && a.blue == b.blue;
+        return a.red == b.red && a.green == b.green && a.blue == b.blue && a.odd_pixels == b.odd_pixels;
     }
     friend bool operator!=(const ChannelDelays& a, const ChannelDelays& b) noexcept { return !(a == b); }
 };
@@ -55,7 +61,8 @@ struct ChannelDelays {
 
 /// Streaming realignment: feed raw stream lines in order, receive aligned scene
 /// lines. Output line y takes R from stream line y + delays.red, G from
-/// y + delays.green and B from y + delays.blue, so the first output appears
+/// y + delays.green and B from y + delays.blue (odd pixels each another
+/// delays.odd_pixels lines later), so the first output appears
 /// after delays.max() + 1 input lines and the last delays.max() stream lines
 /// only complete earlier scene lines. A scan therefore has to read
 /// delays.max() extra lines to deliver the requested height.

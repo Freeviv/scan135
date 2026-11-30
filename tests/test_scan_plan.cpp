@@ -106,7 +106,9 @@ TEST(ScanPlan, LineCountCoversColourDelays)
 
     const ScanPlan ir = plan_scan({7200, FilmMode::Positive, true, 1000});
     EXPECT_EQ(ir.exposures, 2U);
-    EXPECT_EQ(ir.lincnt, 2U * (1000U + 48U));
+    EXPECT_EQ(ir.delays.odd_pixels, 4U); // staggered CCD rows
+    EXPECT_EQ(ir.lincnt, 2U * (1000U + 48U + 4U));
+    EXPECT_EQ(plan_scan({3600, FilmMode::Positive, true, 10}).delays.odd_pixels, 0U);
 }
 
 TEST(ScanPlan, RegistersMatchCapturedFinalScan)

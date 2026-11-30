@@ -112,6 +112,25 @@ TEST(LineAligner, KeepsPixelsSeparate)
     EXPECT_THAT(out.value_or(Line{}), ElementsAre(30, 11, 12, 40, 21, 22));
 }
 
+TEST(LineAligner, OddPixelsLagByTheStagger)
+{
+    // 7200 dpi: odd pixels see a scene line `odd_pixels` lines after the even ones.
+    ChannelDelays delays{2, 1, 0};
+    delays.odd_pixels = 3;
+    EXPECT_EQ(delays.max(), 5U);
+    LineAligner aligner(4, delays);
+    std::vector<Line> out;
+    for (std::uint16_t s = 0; s < 8; ++s) {
+        if (auto line = aligner.push(Line(12, s))) { // every sample = stream line
+            out.push_back(*line);
+        }
+    }
+    ASSERT_EQ(out.size(), 3U); // 8 lines - 5
+    // Pixels 0 and 2: R/G/B from lines 2/1/0; pixels 1 and 3 three lines later.
+    EXPECT_THAT(out[0], ElementsAre(2, 1, 0, 5, 4, 3, 2, 1, 0, 5, 4, 3));
+    EXPECT_THAT(out[2], ElementsAre(4, 3, 2, 7, 6, 5, 4, 3, 2, 7, 6, 5));
+}
+
 TEST(LineAligner, ResetDropsBufferedLines)
 {
     LineAligner aligner(1, ChannelDelays{1, 0, 0});

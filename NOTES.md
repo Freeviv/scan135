@@ -384,9 +384,10 @@ gives nearly the same values as the recorded session.
     the recorded setups equal these sections exactly. Negative film has the same calibration constants as positive.
   - Fed with the reads of recording05 (1200 dpi), recording03 (negative 600 dpi) and the recording02 sweep (2400 dpi
     IR, two tables), the shading formulas give **byte-identical tables** (21 064 / 10 672 / 2 × 63 192 bytes).
-  - AFE: offsets ±1 as before, but the gain code is **one too high in 2 of 12 channels** (1200 dpi R: 42 vs 41,
-    negative G: 27 vs 26). No single statistic of the gain read fits all 12 recorded codes (best: 10/12, the p95
-    rule among them); ±1 code ≈ 1.3 % gain, which the shading corrects.
+  - AFE: offsets ±1 as before, but the gain code is sometimes one off. Over **all 18 recorded sessions (54
+    channels)** the p95 rule gives 45 exact codes, every miss is ±1 (8 of 9 too high). No statistic tried fits all:
+    quantiles 0.90–0.995 (lit or all pixels), max of block averages, mean of the top N, also with the gain-law
+    constant and rounding fitted (best 50/54). ±1 code ≈ 1.3 % gain, which the shading corrects; kept as is.
   - Bulk blocks of the scan: as many lines as fit into 512 KiB (even with IR): 101/100 (600), 99/98 (negative 600),
     50 (1200), 33 (1800), 16 (2400/3600).
   - **Hardware (2026-11-30)**: `calibrate` at 600 dpi (re-check with the new probe/gain 0x2B), 1200 dpi, negative
@@ -398,6 +399,25 @@ gives nearly the same values as the recorded session.
 - **Hardware (2026-11-29, no holder)**: gains 41/27/34, offsets −19/−17/−21, pedestals −1/8/1 and 10/24/14, dark
   522/600/565, white 51 915/51 992/52 046 with 4–5 % spread; a check read with half the shading gains gives
   40 904/41 913/43 774 (expected PIXELGAIN/2 = 40 960/41 984/43 776) with **0.1 % spread**. Lamp on ≈ 2.8 s.
+
+## 7200 dpi: staggered CCD rows (analysed 2026-11-30)
+- recording00/scan_no_ir (7200 dpi) is **truncated**: USBPcap kept only the first 65 508 bytes of every
+  497 664-byte bulk read (one line in eight). The recording02 7200 dpi IR sweep capture is complete.
+- A 7200 dpi line (10 368 px) **interleaves two CCD rows pixel by pixel**: even and odd columns see the vertical
+  code-hole edges at the same x (2800.2 / 2800.2, 4785.4 / 4785.4 …). The **odd columns lag 4 lines** (in the
+  exposure's own lines): holder-head edge 3.9, code-hole top edges 4.00–4.02 in the visible and 3.9–4.0 in the IR
+  exposure, across the whole width. = INI `StaggeredLine = 4`. Implemented as `ChannelDelays::odd_pixels` (set by
+  `plan_scan()` at 7200 dpi; LINCNT includes it), applied by `LineAligner` on top of the colour delays (48/24).
+- Calibration at 7200: same reads; the **gain read covers both rows** (10 368 px, ENDPIXEL 0x28A3, line length
+  16 035 / 15 991 with IR), shading reads 10 368 px with 0x1D = 2, 0x2B = 0x3D in gain, dark and white reads, white
+  acceleration 3. The recorded 7200 setups equal the model file's `7200` sections; recomputed from the recording02
+  reads, **both 126 384-byte tables are byte-identical** to the driver's.
+- Bulk blocks: 8 lines (512 KiB / 62 208 B).
+- **Hardware (2026-11-30)**: `calibrate --dpi 7200`: check with half gains 40 871 / 41 871 / 43 774, spread
+  0.1–0.2 % (the dark read spreads 7–10 %: the two rows have different dark levels, corrected per pixel).
+  `scan --dpi 7200`, 4000 lines of the strip holder head (4052 raw lines, 45 s with calibration and return; status
+  right after the scan 0xFC, home 0xF8). Raw stream: odd columns lag 3.84–4.08 lines at the head and code-hole edges;
+  aligned output: −0.08…+0.17 lines, the comb pattern of the raw edges is gone.
 
 ## Scan (600 dpi colour, no IR; IR and other modes see Calibration) → `device::scan()`, `scan135ctl scan`
 Sequence after the calibration, lamp still on (recording01/full_size_no_ir): `plan_scan()` registers (geometry,

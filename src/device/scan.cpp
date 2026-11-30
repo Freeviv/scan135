@@ -19,7 +19,6 @@ namespace {
 
 using genesys::RegisterWrite;
 
-constexpr unsigned kMaxSupportedDpi = 3600; // 7200 dpi: staggered CCD rows, not handled yet
 constexpr std::size_t kBlockBytes = std::size_t{512} * 1024;
 constexpr std::uint16_t kRegScanControl = 0x01;
 constexpr std::uint8_t kScanWithShading = 0x23; // SCAN | shading
@@ -35,9 +34,6 @@ constexpr unsigned kFastTableSecond = 4;
 
 void check_plan(const genesys::ScanPlan& plan, const CalibrationConstants& constants)
 {
-    if (plan.request.dpi > kMaxSupportedDpi) {
-        throw std::invalid_argument("scan: 7200 dpi is not supported yet");
-    }
     if (plan.stream_lines == 0 || plan.exposures != (plan.request.infrared ? 2U : 1U)) {
         throw std::invalid_argument("scan: the plan has no lines");
     }
