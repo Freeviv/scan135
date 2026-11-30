@@ -369,6 +369,11 @@ The driver also dumps all registers before starting; that read is skipped.
   its single code hole and the four slide windows. **Colour alignment verified**: the window edges cross 50 % in R, G
   and B within 0.1 line. Open windows clip at 65535 (by design, see Calibration), the black frame reads ~700–800.
   The holder passes through the scanner and comes out at the back (user), so the scan needs ~25 cm free behind it.
+- **After the scan the holder returns by itself**: the scan block sets 0x02 = 0x30 = MTRPWR | **AGOHOME** (SANE GL124),
+  so at the end of the scan the ASIC drives the holder back to the home position. Status right after the scan:
+  0xD1 (motor on), once home 0xF8, as in the recording. `eject` (3090 steps) then brings it out **at the front**
+  (confirmed by the user). `scan()` returns while the holder is still travelling back; `eject` must wait until
+  bit 0 of 0x101 clears (it refuses while the motor runs).
 
 ## Per-model config: `Scanapi_07b3_1436.ini` (gold mine — reuse at runtime)
 - `"0"=hex:` default ASIC register table (reg,val pairs); `"114"`,`"115"` etc. = individual regs;
