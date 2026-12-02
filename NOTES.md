@@ -419,6 +419,9 @@ gives nearly the same values as the recorded session.
   `scan --dpi 7200`, 4000 lines of the strip holder head (4052 raw lines, 45 s with calibration and return; status
   right after the scan 0xFC, home 0xF8). Raw stream: odd columns lag 3.84–4.08 lines at the head and code-hole edges;
   aligned output: −0.08…+0.17 lines, the comb pattern of the raw edges is gone.
+- **Full holder (2026-12-02)**: `scan --dpi 7200` to TIFF, 72 000 lines (72 052 raw, all arrived), 545 s with
+  calibration and return, ~7.8 MB/s from the scanner; status after 0xD5, home 0xD8. BigTIFF 3.25 GB (raw 4.48 GB),
+  compressed on the worker thread at ~13 MB/s (debug build), peak RSS 37 MB. Image complete, same layout as at 600 dpi.
 
 ## Scan (600 dpi colour, no IR; IR and other modes see Calibration) → `device::scan()`, `scan135ctl scan`
 Sequence after the calibration, lamp still on (recording01/full_size_no_ir): `plan_scan()` registers (geometry,
@@ -463,6 +466,16 @@ Film holder frame layout in mm (4-frame mounted slide holder = Type0, 6-frame st
 1. ~~Exact ASIC and USB endpoint layout~~ → **answered** (endpoints/bcdDevice above; ASIC type irrelevant).
 2. ~~Full init / calibration / scan sequence~~ → **largely answered** by the captures (section above). Init uses the
    `write_0x8c` clock variant. Image format, buttons and colour-line offset at 600 dpi: answered.
+
+- **C. Calibration hang (2026-12-02, not reproduced)**: the first `scan --dpi 7200` of a session, right after
+  `load`, with the **release build** (never used on the hardware before), hung in the first calibration probe read:
+  no data within 5 s, then status stuck at **0xC9** (scanning, BUFEMPTY, no lamp) although 0x01 was back at 0x22 and
+  0x8D had been sent; `calibrate` then refused ("motor is running"). Only a power cycle cleared it. After the power
+  cycle and `init`, `calibrate --dpi 7200` worked with the debug and the release build, and the full scan (debug build)
+  worked. Hint: the release build's first probe read gave much lower black offsets at gain 0 (−111/−58/−81 vs
+  −27/−22/−27 debug), so the first read may start before something has settled. To check: a settle delay before the
+  first acquisition (what does the Windows driver wait there?), and a recovery path for a hung read (0x101 stuck
+  with MOTORENB) other than a power cycle.
 
 Still open — to record or check (USBPcap with full snaplen, **plus a `scan_sequence.txt` per recording**):
 - ~~**A. First hardware run of our code**~~ → **done 2026-11-29** (Linux, via udev `GROUP="plugdev"`; `uaccess` gives
