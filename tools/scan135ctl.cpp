@@ -15,8 +15,8 @@
 //                                          calibrate for a colour scan mode (lamp on, no motor)
 //   scan135ctl scan <ini> <out> [lines] [mode options]
 //                                          calibrate and scan (moves the holder); writes a 16-bit
-//                                          image and the raw stream as <out>.raw; lines default to
-//                                          the whole holder (10 inches). <out>.tif/.tiff: deflate-
+//                                          image; lines default to the whole holder (10 inches).
+//                                          <out>.tif/.tiff: deflate-
 //                                          compressed TIFF (RGB, or RGBI with --ir); otherwise PPM
 //                                          (with --ir plus the IR channel as <out>.ir.pgm)
 //   mode options: --dpi 600|1200|1800|2400|3600|7200 (default 600), --negative, --ir (IR toggle
@@ -609,12 +609,7 @@ int cmd_scan(const std::string& ini_path, const std::string& out_path, std::stri
 
     const std::size_t width = plan.geometry.output_pixels;
     const auto image = make_output(out_path, width, *lines, dev::scan_channels(plan), request.dpi);
-    std::ofstream raw = open_output(out_path + ".raw");
     const dev::LineSink sink = [&image](const std::vector<std::uint16_t>& line) { image->write_line(line); };
-    const dev::RawSink raw_sink = [&raw](const scan135::usb::Bytes& block) {
-        raw.write(reinterpret_cast<const char*>(block.data()),  // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
-                  static_cast<std::streamsize>(block.size()));
-    };
 
     const auto transport =
         scan135::usb::LibusbTransport::open(scan135::kPlustekVendorId, scan135::kOpticFilm135iProductId);
@@ -622,13 +617,13 @@ int cmd_scan(const std::string& ini_path, const std::string& out_path, std::stri
     std::cout << "calibrating and scanning " << *lines << " lines, " << describe(request) << " (" << plan.stream_lines
               << " raw lines, " << plan.stream_bytes() / 1024 << " KiB)" << '\n' << std::flush;
     const auto report =
-        dev::scan(protocol, setup, constants, plan, options, dev::default_motion_timing(), sink, raw_sink);
+        dev::scan(protocol, setup, constants, plan, options, dev::default_motion_timing(), sink);
     image->finish();
     std::cout << "gain codes " << triple(report.calibration.gain_codes) << ", scan offsets "
               << triple(report.calibration.scan_offsets) << '\n'
               << "read " << report.raw_lines << " raw lines, wrote " << report.output_lines << " lines, " << width
               << " px wide, " << (options.horizontal_mirror ? "mirrored" : "not mirrored") << ", to "
-              << image->files() << "; raw stream to " << out_path << ".raw (as read)" << '\n'
+              << image->files() << '\n'
               << "status after the scan: " << hex(report.status_after, 2)
               << ", holder home: " << hex(report.status_home, 2) << '\n';
     return kExitOk;

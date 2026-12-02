@@ -91,8 +91,7 @@ The file name chooses the format: `.tif`/`.tiff` writes a 16-bit TIFF (deflate l
 with the horizontal predictor, about a third smaller than PPM on film scans; RGBI with
 `--ir`, the IR channel as an unspecified extra sample; BigTIFF when a classic TIFF could
 pass 4 GiB, i.e. a whole holder at 7200 dpi). Anything else writes PPM. TIFF data is
-compressed on a worker thread so reading from the scanner never waits for it. Every scan
-also writes the unprocessed stream as `<out>.raw`.
+compressed on a worker thread so reading from the scanner never waits for it.
 
 `init` follows the power-on of the newer Windows software, which also writes
 0x8A–0x92 = 0 and 0x114/0x115 from the model file. `--older-driver-sequence` leaves
