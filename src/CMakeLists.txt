@@ -33,6 +33,25 @@ install(TARGETS scan135_core
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 
 # ---------------------------------------------------------------------------
+# scan135_tiff: 16-bit TIFF writer (deflate via zlib).
+# ---------------------------------------------------------------------------
+if(SCAN135_WITH_TIFF)
+    find_package(ZLIB REQUIRED)
+
+    add_library(scan135_tiff image/tiff_writer.cpp)
+    add_library(scan135::tiff ALIAS scan135_tiff)
+
+    target_link_libraries(scan135_tiff
+        PUBLIC  scan135_core
+        PRIVATE ZLIB::ZLIB)
+    scan135_configure_target(scan135_tiff)
+
+    install(TARGETS scan135_tiff
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+endif()
+
+# ---------------------------------------------------------------------------
 # scan135_usb: libusb-1.0 based transport (Linux, macOS, Windows+WinUSB).
 # ---------------------------------------------------------------------------
 if(SCAN135_WITH_LIBUSB)

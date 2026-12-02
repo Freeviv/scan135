@@ -19,7 +19,7 @@ and Windows (with WinUSB) are possible. Reverse-engineering notes: [NOTES.md](NO
 | `include/scan135/` | public headers |
 | `src/genesys/` | Genesys GL12x USB protocol (`Protocol`), register model (`RegisterSet`), scan geometry and planning |
 | `src/config/` | parser for the vendor model file (`RegistryIni`) and mode resolution (`DeviceConfig`) |
-| `src/image/` | line alignment, IR/visible toggle assembly, resampling, holder-code detection |
+| `src/image/` | line alignment, IR/visible toggle assembly, resampling, holder-code detection, TIFF writer |
 | `src/device/` | device-level sequences on top of the protocol (power-on, holder feed/eject, events, calibration, scan) |
 | `src/usb/` | libusb transport (`LibusbTransport`); the only code touching the OS |
 | `tools/scan135ctl.cpp` | diagnostics CLI |
@@ -27,8 +27,8 @@ and Windows (with WinUSB) are possible. Reverse-engineering notes: [NOTES.md](NO
 | `tests/` | GoogleTest/GMock unit tests (USB is mocked via `usb::Transport`) |
 | `packaging/udev/` | udev rule for non-root device access |
 
-Libraries: `scan135::core` (no dependencies, holds all testable logic) and
-`scan135::usb` (adds libusb).
+Libraries: `scan135::core` (no dependencies, holds all testable logic),
+`scan135::tiff` (16-bit TIFF writer, adds zlib) and `scan135::usb` (adds libusb).
 
 ### Vendor files
 
@@ -40,7 +40,7 @@ own copy.
 ## Dependencies (Debian/Ubuntu)
 
 ```sh
-sudo apt install cmake ninja-build pkg-config libusb-1.0-0-dev clang-tidy clang-format
+sudo apt install cmake ninja-build pkg-config libusb-1.0-0-dev zlib1g-dev clang-tidy clang-format
 ```
 
 GoogleTest/GMock are not taken from the system: CMake fetches
@@ -79,11 +79,20 @@ test), so no capture files are needed.
 ./build/debug/tools/scan135ctl load    # wait until a holder is pushed in, then pull it in (motor)
 ./build/debug/tools/scan135ctl watch   # print button/holder events and sensor changes (read-only)
 ./build/debug/tools/scan135ctl calibrate path/to/Scanapi_07b3_1436.ini   # lamp on ~3 s, no motor
-./build/debug/tools/scan135ctl scan path/to/Scanapi_07b3_1436.ini scans/out.ppm   # 600 dpi, moves the holder
-./build/debug/tools/scan135ctl scan path/to/Scanapi_07b3_1436.ini scans/out.ppm --ir   # also IR: scans/out.ppm.ir.pgm
+./build/debug/tools/scan135ctl scan path/to/Scanapi_07b3_1436.ini scans/out.tif   # 600 dpi, moves the holder
+./build/debug/tools/scan135ctl scan path/to/Scanapi_07b3_1436.ini scans/out.tif --ir   # RGBI TIFF (IR = 4th sample)
+./build/debug/tools/scan135ctl scan path/to/Scanapi_07b3_1436.ini scans/out.ppm --ir   # PPM + scans/out.ppm.ir.pgm
 ./build/debug/tools/scan135ctl scan path/to/Scanapi_07b3_1436.ini scans/out.ppm 2400 --dpi 2400 --negative   # 1 inch
 ./build/debug/tools/scan135ctl eject   # push it out again (motor)
+./build/debug/tools/scan135ctl to-tiff scans/out.ppm scans/out.tif --dpi 600   # convert an older PPM scan
 ```
+
+The file name chooses the format: `.tif`/`.tiff` writes a 16-bit TIFF (deflate level 1
+with the horizontal predictor, about a third smaller than PPM on film scans; RGBI with
+`--ir`, the IR channel as an unspecified extra sample; BigTIFF when a classic TIFF could
+pass 4 GiB, i.e. a whole holder at 7200 dpi). Anything else writes PPM. TIFF data is
+compressed on a worker thread so reading from the scanner never waits for it. Every scan
+also writes the unprocessed stream as `<out>.raw`.
 
 `init` follows the power-on of the newer Windows software, which also writes
 0x8A–0x92 = 0 and 0x114/0x115 from the model file. `--older-driver-sequence` leaves
@@ -103,7 +112,8 @@ Device access without root: install `packaging/udev/60-scan135.rules` to
 3. ~~Device initialisation (power-on sequence: register defaults, AFE, GPIO)~~ (`scan135ctl init`)
 4. ~~Holder load/eject and button events~~ (`scan135ctl load` / `eject` / `watch`)
 5. ~~Calibration (AFE offset/gain, shading) and a first 600 dpi scan~~ (`scan135ctl calibrate` / `scan`)
-6. All resolutions, IR, negative film, gray modes
+6. ~~All resolutions, IR, negative film~~ (600–7200 dpi; gray modes not yet)
+7. ~~16-bit TIFF output~~ (RGB/RGBI, deflate)
 
 Open hardware questions are tracked at the end of [NOTES.md](NOTES.md#open-questions-need-hardware).
 

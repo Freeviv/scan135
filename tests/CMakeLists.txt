@@ -36,6 +36,11 @@ target_link_libraries(scan135_tests PRIVATE
     scan135::core
     GTest::gmock
     GTest::gmock_main)
+if(SCAN135_WITH_TIFF)
+    find_package(ZLIB REQUIRED) # the test reader inflates the strips
+    target_sources(scan135_tests PRIVATE test_tiff_writer.cpp)
+    target_link_libraries(scan135_tests PRIVATE scan135::tiff ZLIB::ZLIB)
+endif()
 target_include_directories(scan135_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 scan135_configure_target(scan135_tests)
 

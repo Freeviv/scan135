@@ -9,6 +9,7 @@ project(scan135
 # Options
 # ---------------------------------------------------------------------------
 option(SCAN135_WITH_LIBUSB          "Build the libusb based USB transport"         ON)
+option(SCAN135_WITH_TIFF            "Build the TIFF writer (needs zlib)"           ON)
 option(SCAN135_BUILD_TOOLS          "Build command line tools (needs libusb)"      ${PROJECT_IS_TOP_LEVEL})
 option(SCAN135_BUILD_TESTS          "Build unit tests (fetches GoogleTest)"    ${PROJECT_IS_TOP_LEVEL})
 option(SCAN135_WARNINGS_AS_ERRORS   "Treat compiler warnings as errors"            OFF)
@@ -41,6 +42,9 @@ add_subdirectory(src)
 if(SCAN135_BUILD_TOOLS)
     if(NOT SCAN135_WITH_LIBUSB)
         message(FATAL_ERROR "SCAN135_BUILD_TOOLS requires SCAN135_WITH_LIBUSB")
+    endif()
+    if(NOT SCAN135_WITH_TIFF)
+        message(FATAL_ERROR "SCAN135_BUILD_TOOLS requires SCAN135_WITH_TIFF")
     endif()
     add_subdirectory(tools)
 endif()

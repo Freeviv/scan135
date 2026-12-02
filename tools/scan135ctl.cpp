@@ -13,12 +13,17 @@
 //   scan135ctl watch [seconds]             print events and holder sensor changes (read-only)
 //   scan135ctl calibrate <ini> [mode options]
 //                                          calibrate for a colour scan mode (lamp on, no motor)
-//   scan135ctl scan <ini> <out.ppm> [lines] [mode options]
+//   scan135ctl scan <ini> <out> [lines] [mode options]
 //                                          calibrate and scan (moves the holder); writes a 16-bit
-//                                          PPM and the raw stream as <out>.raw; lines default to
-//                                          the whole holder (10 inches)
-//   mode options: --dpi 600|1200|1800|2400|3600 (default 600), --negative, --ir (IR toggle
-//                 mode: two exposures; scan writes the IR channel as <out>.ir.pgm)
+//                                          image and the raw stream as <out>.raw; lines default to
+//                                          the whole holder (10 inches). <out>.tif/.tiff: deflate-
+//                                          compressed TIFF (RGB, or RGBI with --ir); otherwise PPM
+//                                          (with --ir plus the IR channel as <out>.ir.pgm)
+//   mode options: --dpi 600|1200|1800|2400|3600|7200 (default 600), --negative, --ir (IR toggle
+//                 mode: two exposures)
+//   scan135ctl to-tiff <in.ppm> <out.tif> [--dpi N]
+//                                          convert a 16-bit PPM scan (plus <in>.ir.pgm if present,
+//                                          giving RGBI) to TIFF; works without the scanner
 //   scan135ctl eject                       push the film holder out (moves the motor)
 //
 // init, load, feed, eject, calibrate and scan change the device state; everything else only reads.
@@ -33,10 +38,15 @@
 #include "scan135/error.hpp"
 #include "scan135/genesys/protocol.hpp"
 #include "scan135/genesys/scan_geometry.hpp"
+#include "scan135/image/tiff_writer.hpp"
 #include "scan135/usb/libusb_transport.hpp"
 #include "scan135/util/text.hpp"
 
+#include <cctype>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
 #include <iomanip>
 #include <sstream>
 #include <algorithm>
@@ -45,11 +55,13 @@
 #include <exception>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -70,7 +82,9 @@ void print_usage()
                  "  scan135ctl feed\n"
                  "  scan135ctl watch [seconds, default 60]\n"
                  "  scan135ctl calibrate <model.ini> [--dpi N] [--negative] [--ir]\n"
-                 "  scan135ctl scan <model.ini> <out.ppm> [lines, default 10 inches] [--dpi N] [--negative] [--ir]\n"
+                 "  scan135ctl scan <model.ini> <out.tif|out.ppm> [lines, default 10 inches] [--dpi N] [--negative]"
+                 " [--ir]\n"
+                 "  scan135ctl to-tiff <in.ppm> <out.tif> [--dpi N]\n"
                  "  scan135ctl eject\n";
 }
 
@@ -337,6 +351,241 @@ int cmd_calibrate(const std::string& ini_path, const scan135::genesys::ScanReque
     return kExitOk;
 }
 
+/// Where the scan's lines go: PPM (+ PGM for IR) or TIFF, chosen by the file name.
+class ImageOutput {
+public:
+    ImageOutput() = default;
+    ImageOutput(const ImageOutput&) = delete;
+    ImageOutput& operator=(const ImageOutput&) = delete;
+    ImageOutput(ImageOutput&&) = delete;
+    ImageOutput& operator=(ImageOutput&&) = delete;
+    virtual ~ImageOutput() = default;
+
+    /// Pixel-interleaved samples: R,G,B or R,G,B,IR.
+    virtual void write_line(const std::vector<std::uint16_t>& line) = 0;
+    virtual void finish() = 0;
+    /// The files written, for the report.
+    [[nodiscard]] virtual std::string files() const = 0;
+};
+
+std::ofstream open_output(const std::string& path)
+{
+    std::ofstream file(path, std::ios::binary);
+    if (!file) {
+        throw std::runtime_error("cannot write " + path);
+    }
+    file.exceptions(std::ios::badbit | std::ios::failbit);
+    return file;
+}
+
+/// 16-bit PPM; with a 4th (IR) channel that one goes to <path>.ir.pgm. Samples are big-endian.
+class PnmOutput final : public ImageOutput {
+public:
+    PnmOutput(const std::string& path, std::size_t width, std::size_t lines, std::size_t channels)
+        : path_(path), channels_(channels), image_(open_output(path))
+    {
+        image_ << "P6\n" << width << ' ' << lines << "\n65535\n";
+        if (channels_ == 4) {
+            ir_ = open_output(ir_path());
+            ir_ << "P5\n" << width << ' ' << lines << "\n65535\n";
+        }
+    }
+
+    void write_line(const std::vector<std::uint16_t>& line) override
+    {
+        row_.clear();
+        ir_row_.clear();
+        for (std::size_t i = 0; i < line.size(); ++i) {
+            auto& out = i % channels_ == 3 ? ir_row_ : row_;
+            out.push_back(static_cast<char>(line[i] >> 8U));
+            out.push_back(static_cast<char>(line[i] & 0xFFU));
+        }
+        image_.write(row_.data(), static_cast<std::streamsize>(row_.size()));
+        if (channels_ == 4) {
+            ir_.write(ir_row_.data(), static_cast<std::streamsize>(ir_row_.size()));
+        }
+    }
+
+    void finish() override
+    {
+        image_.flush();
+        if (channels_ == 4) {
+            ir_.flush();
+        }
+    }
+
+    [[nodiscard]] std::string files() const override
+    {
+        return path_ + (channels_ == 4 ? ", IR to " + ir_path() : std::string{});
+    }
+
+private:
+    [[nodiscard]] std::string ir_path() const { return path_ + ".ir.pgm"; }
+
+    std::string path_;
+    std::size_t channels_;
+    std::ofstream image_;
+    std::ofstream ir_;
+    std::vector<char> row_;
+    std::vector<char> ir_row_;
+};
+
+/// 16-bit deflate TIFF, RGB or RGBI. Reports the time spent compressing and writing.
+class TiffOutput final : public ImageOutput {
+public:
+    TiffOutput(const std::string& path, const scan135::image::TiffFormat& format)
+        : path_(path), file_(open_output(path)), writer_(file_, format)
+    {
+    }
+
+    void write_line(const std::vector<std::uint16_t>& line) override
+    {
+        const auto begin = std::chrono::steady_clock::now();
+        writer_.write_line(line);
+        busy_ += std::chrono::steady_clock::now() - begin;
+    }
+
+    void finish() override
+    {
+        const auto begin = std::chrono::steady_clock::now();
+        writer_.finish();
+        busy_ += std::chrono::steady_clock::now() - begin;
+        bytes_ = static_cast<std::uint64_t>(std::streamoff{file_.tellp()});
+    }
+
+    [[nodiscard]] std::string files() const override
+    {
+        std::ostringstream text;
+        text << path_ << " (" << (writer_.big_tiff() ? "BigTIFF, " : "") << bytes_ / (std::uint64_t{1024} * 1024U) << " MiB, "
+             << std::fixed << std::setprecision(1) << std::chrono::duration<double>(busy_).count()
+             << " s compressing)";
+        return text.str();
+    }
+
+private:
+    std::string path_;
+    std::ofstream file_;
+    scan135::image::TiffWriter writer_;
+    std::chrono::steady_clock::duration busy_{};
+    std::uint64_t bytes_{};
+};
+
+/// Runs another output on a worker thread, so the scan's USB read loop never
+/// waits for compression or the disk (the scanner's buffer must not fill up).
+/// The queue is unbounded; a write error is rethrown by the next call.
+class AsyncOutput final : public ImageOutput {
+public:
+    explicit AsyncOutput(std::unique_ptr<ImageOutput> inner) : inner_(std::move(inner)), worker_([this] { run(); })
+    {
+    }
+
+    AsyncOutput(const AsyncOutput&) = delete;
+    AsyncOutput& operator=(const AsyncOutput&) = delete;
+    AsyncOutput(AsyncOutput&&) = delete;
+    AsyncOutput& operator=(AsyncOutput&&) = delete;
+    ~AsyncOutput() override
+    {
+        stop();
+    }
+
+    void write_line(const std::vector<std::uint16_t>& line) override
+    {
+        {
+            const std::scoped_lock lock(mutex_);
+            rethrow_locked();
+            queue_.push_back(line);
+        }
+        wake_.notify_one();
+    }
+
+    void finish() override
+    {
+        stop();
+        rethrow_locked(); // the worker has ended: no lock needed any more
+        inner_->finish();
+    }
+
+    [[nodiscard]] std::string files() const override { return inner_->files(); }
+
+private:
+    void stop()
+    {
+        {
+            const std::scoped_lock lock(mutex_);
+            done_ = true;
+        }
+        wake_.notify_one();
+        if (worker_.joinable()) {
+            worker_.join();
+        }
+    }
+
+    void rethrow_locked()
+    {
+        if (error_) {
+            std::rethrow_exception(std::exchange(error_, nullptr));
+        }
+    }
+
+    void run()
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        for (;;) {
+            wake_.wait(lock, [this] { return done_ || !queue_.empty(); });
+            if (queue_.empty()) {
+                return; // done_ and everything written
+            }
+            const std::vector<std::uint16_t> line = std::move(queue_.front());
+            queue_.pop_front();
+            if (error_) {
+                continue; // drop the rest after a failure
+            }
+            lock.unlock();
+            try {
+                inner_->write_line(line);
+            }
+            catch (...) {
+                lock.lock();
+                error_ = std::current_exception();
+                continue;
+            }
+            lock.lock();
+        }
+    }
+
+    std::unique_ptr<ImageOutput> inner_;
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    std::deque<std::vector<std::uint16_t>> queue_;
+    bool done_{false};
+    std::exception_ptr error_;
+    std::thread worker_; // last: starts after everything it uses exists
+};
+
+bool is_tiff_path(std::string path)
+{
+    std::transform(path.begin(), path.end(), path.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const auto ends_with = [&path](std::string_view suffix) {
+        return path.size() >= suffix.size() && path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0;
+    };
+    return ends_with(".tif") || ends_with(".tiff");
+}
+
+std::unique_ptr<ImageOutput> make_output(const std::string& path, std::size_t width, std::size_t lines,
+                                         std::size_t channels, unsigned dpi)
+{
+    if (!is_tiff_path(path)) {
+        return std::make_unique<PnmOutput>(path, width, lines, channels);
+    }
+    scan135::image::TiffFormat format;
+    format.width = static_cast<std::uint32_t>(width);
+    format.height = static_cast<std::uint32_t>(lines);
+    format.channels = static_cast<std::uint16_t>(channels);
+    format.dpi = dpi;
+    return std::make_unique<AsyncOutput>(std::make_unique<TiffOutput>(path, format));
+}
+
 int cmd_scan(const std::string& ini_path, const std::string& out_path, std::string_view lines_text,
              scan135::genesys::ScanRequest request)
 {
@@ -350,7 +599,6 @@ int cmd_scan(const std::string& ini_path, const std::string& out_path, std::stri
                                     "): " + std::string(lines_text));
     }
     request.lines = *lines;
-    const bool infrared = request.infrared;
     const DeviceConfig config(RegistryIni::load(ini_path), scan135::kPlustekVendorId,
                               scan135::kOpticFilm135iProductId);
     const Settings mode = config.resolve(dev::model_file_mode(request));
@@ -359,45 +607,10 @@ int cmd_scan(const std::string& ini_path, const std::string& out_path, std::stri
     const auto plan = scan135::genesys::plan_scan(request);
     const auto options = dev::scan_options(mode);
 
-    const std::string ir_path = out_path + ".ir.pgm";
-    std::ofstream image(out_path, std::ios::binary);
-    std::ofstream raw(out_path + ".raw", std::ios::binary);
-    std::ofstream ir_image;
-    if (infrared) {
-        ir_image.open(ir_path, std::ios::binary);
-    }
-    if (!image || !raw || (infrared && !ir_image)) {
-        throw std::runtime_error("cannot write " + out_path + ", " + out_path + ".raw" +
-                                 (infrared ? " or " + ir_path : std::string{}));
-    }
-    for (auto* stream : {&image, &raw, &ir_image}) {
-        stream->exceptions(std::ios::badbit | std::ios::failbit);
-    }
     const std::size_t width = plan.geometry.output_pixels;
-    image << "P6\n" << width << ' ' << *lines << "\n65535\n";
-    if (infrared) {
-        ir_image << "P5\n" << width << ' ' << *lines << "\n65535\n";
-    }
-
-    // PPM/PGM samples are big-endian. With IR the line is R,G,B,IR per pixel.
-    const std::size_t channels = dev::scan_channels(plan);
-    std::vector<char> row;
-    std::vector<char> ir_row;
-    const auto put = [](std::vector<char>& out, std::uint16_t sample) {
-        out.push_back(static_cast<char>(sample >> 8U));
-        out.push_back(static_cast<char>(sample & 0xFFU));
-    };
-    const dev::LineSink sink = [&](const std::vector<std::uint16_t>& line) {
-        row.clear();
-        ir_row.clear();
-        for (std::size_t i = 0; i < line.size(); ++i) {
-            put(i % channels == 3 ? ir_row : row, line[i]);
-        }
-        image.write(row.data(), static_cast<std::streamsize>(row.size()));
-        if (infrared) {
-            ir_image.write(ir_row.data(), static_cast<std::streamsize>(ir_row.size()));
-        }
-    };
+    const auto image = make_output(out_path, width, *lines, dev::scan_channels(plan), request.dpi);
+    std::ofstream raw = open_output(out_path + ".raw");
+    const dev::LineSink sink = [&image](const std::vector<std::uint16_t>& line) { image->write_line(line); };
     const dev::RawSink raw_sink = [&raw](const scan135::usb::Bytes& block) {
         raw.write(reinterpret_cast<const char*>(block.data()),  // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
                   static_cast<std::streamsize>(block.size()));
@@ -410,15 +623,108 @@ int cmd_scan(const std::string& ini_path, const std::string& out_path, std::stri
               << " raw lines, " << plan.stream_bytes() / 1024 << " KiB)" << '\n' << std::flush;
     const auto report =
         dev::scan(protocol, setup, constants, plan, options, dev::default_motion_timing(), sink, raw_sink);
+    image->finish();
     std::cout << "gain codes " << triple(report.calibration.gain_codes) << ", scan offsets "
               << triple(report.calibration.scan_offsets) << '\n'
-              << "read " << report.raw_lines << " raw lines, wrote " << report.output_lines << " lines to " << out_path
-              << " (" << width << " px wide, "
-              << (options.horizontal_mirror ? "mirrored" : "not mirrored") << "), raw stream to " << out_path
-              << ".raw (as read)" << (infrared ? ", IR to " + ir_path : std::string{}) << '\n'
+              << "read " << report.raw_lines << " raw lines, wrote " << report.output_lines << " lines, " << width
+              << " px wide, " << (options.horizontal_mirror ? "mirrored" : "not mirrored") << ", to "
+              << image->files() << "; raw stream to " << out_path << ".raw (as read)" << '\n'
               << "status after the scan: " << hex(report.status_after, 2)
               << ", holder home: " << hex(report.status_home, 2) << '\n';
     return kExitOk;
+}
+
+/// A 16-bit binary PNM (P6 colour or P5 grey), header read, samples next.
+struct PnmInput {
+    std::ifstream file;
+    std::size_t width{};
+    std::size_t height{};
+    std::size_t channels{};
+};
+
+PnmInput open_pnm(const std::string& path, std::string_view magic)
+{
+    PnmInput in{std::ifstream(path, std::ios::binary), 0, 0, magic == "P6" ? 3U : 1U};
+    if (!in.file) {
+        throw std::runtime_error("cannot read " + path);
+    }
+    const auto token = [&in, &path]() {
+        std::string text;
+        while (in.file >> text && text[0] == '#') {
+            std::getline(in.file, text);
+        }
+        if (!in.file) {
+            throw std::runtime_error(path + ": truncated header");
+        }
+        return text;
+    };
+    if (token() != magic) {
+        throw std::runtime_error(path + ": not a binary " + std::string(magic) + " file");
+    }
+    const auto width = scan135::util::parse_unsigned(token(), 10, 1U << 20U);
+    const auto height = scan135::util::parse_unsigned(token(), 10, 1U << 20U);
+    if (!width || !height || *width == 0 || *height == 0 || token() != "65535") {
+        throw std::runtime_error(path + ": expected a non-empty image with 16-bit samples (maxval 65535)");
+    }
+    in.file.get(); // the single whitespace before the samples
+    in.width = static_cast<std::size_t>(*width);
+    in.height = static_cast<std::size_t>(*height);
+    in.file.exceptions(std::ios::badbit | std::ios::failbit);
+    return in;
+}
+
+int cmd_to_tiff(const std::string& in_path, const std::string& out_path, unsigned dpi)
+{
+    if (!is_tiff_path(out_path)) {
+        throw std::invalid_argument("the output name must end in .tif or .tiff: " + out_path);
+    }
+    PnmInput rgb = open_pnm(in_path, "P6");
+    const std::string ir_path = in_path + ".ir.pgm";
+    std::optional<PnmInput> ir;
+    if (std::ifstream(ir_path).good()) {
+        ir = open_pnm(ir_path, "P5");
+        if (ir->width != rgb.width || ir->height != rgb.height) {
+            throw std::runtime_error(ir_path + " does not match the size of " + in_path);
+        }
+    }
+    const std::size_t channels = ir ? 4 : 3;
+    const auto out = make_output(out_path, rgb.width, rgb.height, channels, dpi);
+
+    std::vector<char> rgb_bytes(rgb.width * 6);
+    std::vector<char> ir_bytes(rgb.width * 2);
+    std::vector<std::uint16_t> line(rgb.width * channels);
+    const auto sample = [](const std::vector<char>& bytes, std::size_t i) {
+        return static_cast<std::uint16_t>((static_cast<unsigned char>(bytes[2 * i]) << 8U) |
+                                          static_cast<unsigned char>(bytes[(2 * i) + 1]));
+    };
+    for (std::size_t y = 0; y < rgb.height; ++y) {
+        rgb.file.read(rgb_bytes.data(), static_cast<std::streamsize>(rgb_bytes.size()));
+        if (ir) {
+            ir->file.read(ir_bytes.data(), static_cast<std::streamsize>(ir_bytes.size()));
+        }
+        for (std::size_t x = 0; x < rgb.width; ++x) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                line[(x * channels) + c] = sample(rgb_bytes, (x * 3) + c);
+            }
+            if (ir) {
+                line[(x * channels) + 3] = sample(ir_bytes, x);
+            }
+        }
+        out->write_line(line);
+    }
+    out->finish();
+    std::cout << "wrote " << rgb.width << " x " << rgb.height << (ir ? " RGBI" : " RGB") << " to " << out->files()
+              << '\n';
+    return kExitOk;
+}
+
+unsigned parse_dpi(const std::string& text)
+{
+    const auto dpi = scan135::util::parse_unsigned(text, 10, 7200);
+    if (!dpi || !scan135::genesys::is_supported_dpi(static_cast<unsigned>(*dpi))) {
+        throw std::invalid_argument("unsupported resolution: " + text);
+    }
+    return static_cast<unsigned>(*dpi);
 }
 
 int run(const std::vector<std::string>& args)
@@ -455,11 +761,7 @@ int run(const std::vector<std::string>& args)
                 request.film = scan135::genesys::FilmMode::Negative;
             }
             else if (args[i] == "--dpi" && i + 1 < args.size()) {
-                const auto dpi = scan135::util::parse_unsigned(args[++i], 10, 7200);
-                if (!dpi || !scan135::genesys::is_supported_dpi(static_cast<unsigned>(*dpi))) {
-                    throw std::invalid_argument("unsupported resolution: " + args[i]);
-                }
-                request.dpi = static_cast<unsigned>(*dpi);
+                request.dpi = parse_dpi(args[++i]);
             }
             else {
                 rest.push_back(args[i]);
@@ -478,6 +780,12 @@ int run(const std::vector<std::string>& args)
     }
     if ((command == "feed" || command == "eject") && args.size() == 1) {
         return cmd_holder_move(command == "feed");
+    }
+    if (command == "to-tiff" && args.size() == 3) {
+        return cmd_to_tiff(args[1], args[2], 0);
+    }
+    if (command == "to-tiff" && args.size() == 5 && args[3] == "--dpi") {
+        return cmd_to_tiff(args[1], args[2], parse_dpi(args[4]));
     }
     if (command == "dump-config" && args.size() == 3) {
         return cmd_dump_config(args[1], args[2]);

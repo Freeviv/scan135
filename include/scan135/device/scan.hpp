@@ -17,8 +17,8 @@
 ///
 /// Supported: colour at 600, 1200, 1800, 2400, 3600 and 7200 dpi, positive and
 /// negative film, without IR or with IR (toggle mode: the stream alternates
-/// between an IR and a visible exposure); not 3600 dpi without IR (not
-/// captured, plan_scan() refuses it). At 7200 dpi the line interleaves two
+/// between an IR and a visible exposure; 3600 dpi without IR uses an assumed
+/// register 0x2B, see plan_scan()). At 7200 dpi the line interleaves two
 /// staggered CCD rows, realigned with ChannelDelays::odd_pixels. Negative film
 /// is delivered as scanned (not inverted).
 ///
