@@ -26,7 +26,7 @@ protected:
     genesys::Protocol protocol{scanner};
     PowerOnPlan plan{{{0x0B, 0x6C}, {0x31, 0x80}}, {{0x00, 0xF8}, {0x01, 0x80}}};
 
-    /// Register values the scanner returned in every recording.
+    /** @brief Register values the scanner returned in every recording. */
     void answer_like_recording()
     {
         scanner.reads[kRegStatus] = {0x40, 0xD0, 0xD8, 0xD0};

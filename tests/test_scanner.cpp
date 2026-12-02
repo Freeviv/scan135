@@ -31,7 +31,7 @@ using ::testing::StartsWith;
 
 using std::chrono::milliseconds;
 
-/// Hands a FakeScanner owned by the test to the Scanner, which wants ownership.
+/** @brief Hands a FakeScanner owned by the test to the Scanner, which wants ownership. */
 class ForwardingTransport : public usb::Transport {
 public:
     explicit ForwardingTransport(FakeScanner& fake) : fake_(&fake) {}

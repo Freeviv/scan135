@@ -3,10 +3,13 @@
 
 #include <cstdint>
 
+/** @file
+ *  @brief USB ids of the scanner. */
+
 namespace scan135 {
 
-inline constexpr std::uint16_t kPlustekVendorId = 0x07b3;
-inline constexpr std::uint16_t kOpticFilm135iProductId = 0x1436;
+inline constexpr std::uint16_t kPlustekVendorId = 0x07b3;        ///< USB vendor id of Plustek
+inline constexpr std::uint16_t kOpticFilm135iProductId = 0x1436; ///< USB product id of the OpticFilm 135i
 
 }  // namespace scan135
 

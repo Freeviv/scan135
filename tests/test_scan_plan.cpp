@@ -12,7 +12,7 @@ namespace {
 
 using ::testing::ElementsAre;
 
-/// Values the Windows driver programmed for the final scan (recording00..03, 05).
+/** @brief Values the Windows driver programmed for the final scan (recording00..03, 05). */
 struct CapturedScan {
     const char* name;
     unsigned dpi;

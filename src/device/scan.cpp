@@ -45,8 +45,10 @@ void check_plan(const genesys::ScanPlan& plan, const CalibrationConstants& const
     }
 }
 
-/// Turns raw stream lines into output lines: LineAligner without IR,
-/// ToggleAssembler with IR.
+/**
+ * @brief Turns raw stream lines into output lines: LineAligner without IR,
+ * ToggleAssembler with IR.
+ */
 class LineAssembler {
 public:
     explicit LineAssembler(const genesys::ScanPlan& plan) : impl_(make(plan)) {}
@@ -189,8 +191,10 @@ auto scan_options(const config::Settings& mode) -> ScanOptions
 
 namespace {
 
-/// The scan after the argument checks; `calibrate` brings the scanner into the
-/// calibrated state (measuring, or from a stored calibration) and returns it.
+/**
+ * @brief The scan after the argument checks; `calibrate` brings the scanner into the
+ * calibrated state (measuring, or from a stored calibration) and returns it.
+ */
 auto run_scan(genesys::Protocol& protocol, const genesys::ScanPlan& plan, const ScanOptions& options,
               const MotionTiming& timing, const LineSink& sink, const RawSink& raw,
               const std::function<CalibrationResult()>& calibrate) -> ScanReport

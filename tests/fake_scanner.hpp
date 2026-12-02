@@ -15,10 +15,12 @@
 
 namespace scan135::test {
 
-/// Fake scanner that answers register reads from per-register queues and logs
-/// every Genesys-level operation in the format of tools/capture/decode_usbpcap.py
-/// ("RREG 101", "WREG 001=22 002=78", "8C 10=0d"), so expectations can be
-/// copied from the recordings. Write acknowledge polls are answered, not logged.
+/**
+ * @brief Fake scanner that answers register reads from per-register queues and logs
+ * every Genesys-level operation in the format of tools/capture/decode_usbpcap.py
+ * ("RREG 101", "WREG 001=22 002=78", "8C 10=0d"), so expectations can be
+ * copied from the recordings. Write acknowledge polls are answered, not logged.
+ */
 class FakeScanner : public usb::Transport {
 public:
     std::map<std::uint16_t, std::deque<std::uint8_t>> reads;
@@ -85,8 +87,10 @@ public:
         log.push_back("BULK OUT len=" + std::to_string(data.size()));
         bulk_data.push_back(data);
     }
-    /// Serves bulk_responses one after the other as a byte stream (a response
-    /// may span several bulk_in() calls); logs one line per call.
+    /**
+     * @brief Serves bulk_responses one after the other as a byte stream (a response
+     * may span several bulk_in() calls); logs one line per call.
+     */
     auto bulk_in(std::size_t length) -> usb::Bytes override
     {
         log.push_back("BULK IN len=" + std::to_string(length));
@@ -107,8 +111,10 @@ public:
 
     std::deque<usb::Bytes> bulk_responses;
     std::size_t bulk_offset{0};
-    /// Each interrupt_in() call takes the next entry; an empty entry or an
-    /// empty queue is a timeout. The requested timeouts are recorded.
+    /**
+     * @brief Each interrupt_in() call takes the next entry; an empty entry or an
+     * empty queue is a timeout. The requested timeouts are recorded.
+     */
     auto interrupt_in(std::size_t /*length*/, std::chrono::milliseconds timeout) -> usb::Bytes override
     {
         interrupt_timeouts.push_back(timeout);

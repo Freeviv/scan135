@@ -29,13 +29,13 @@ protected:
     StrictMock<MockTransport> transport;
     Protocol protocol{transport};
 
-    /// One write acknowledge poll (wValue 0x8E, wIndex 0x20) answering `reply`.
+    /** @brief One write acknowledge poll (wValue 0x8E, wIndex 0x20) answering `reply`. */
     void expect_ack(const usb::Bytes& reply = usb::Bytes{kAckReadyByte})
     {
         EXPECT_CALL(transport, control_in(SetupIs(0xC0, 0x0C, 0x8E, 0x20), 1)).WillOnce(Return(reply));
     }
 
-    /// The status read the driver does after every bulk transfer.
+    /** @brief The status read the driver does after every bulk transfer. */
     void expect_bulk_done()
     {
         EXPECT_CALL(transport, control_in(SetupIs(0xC0, 0x0C, 0x8E, 0x18), 1)).WillOnce(Return(usb::Bytes{0x02}));

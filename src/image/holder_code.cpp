@@ -33,7 +33,7 @@ public:
     {
     }
 
-    /// Mean green over lines [y0, y1] and pixels [x0, x1] (inclusive, clamped).
+    /** @brief Mean green over lines [y0, y1] and pixels [x0, x1] (inclusive, clamped). */
     [[nodiscard]] auto mean(std::size_t y0, std::size_t y1, std::size_t x0, std::size_t x1) const -> double
     {
         y1 = std::min(y1, lines_->size() - 1);

@@ -56,7 +56,7 @@ void check(int result, const char* operation)
     }
 }
 
-/// Claimed USB interface; released on destruction.
+/** @brief Claimed USB interface; released on destruction. */
 class InterfaceClaim {
 public:
     InterfaceClaim(libusb_device_handle* handle, int interface_number)
@@ -105,8 +105,10 @@ private:
     return util::to_hex(vendor_id, 4) + ":" + util::to_hex(product_id, 4);
 }
 
-/// Bounds-checked access to a C array handed out by libusb (the only place
-/// where we index raw C arrays).
+/**
+ * @brief Bounds-checked access to a C array handed out by libusb (the only place
+ * where we index raw C arrays).
+ */
 template <typename T> [[nodiscard]] auto c_array_at(const T* array, std::size_t index, std::int64_t size) -> const T&
 {
     if (array == nullptr || size < 0 || index >= static_cast<std::size_t>(size)) {

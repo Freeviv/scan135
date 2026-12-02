@@ -49,9 +49,11 @@ constexpr unsigned kHexRadix = 16;
     return text.size() >= prefix.size() && iequals(text.substr(0, prefix.size()), prefix);
 }
 
-/// Parses a registry quoted string at text[0] == '"'. Only \\ and \" escapes
-/// are defined by REGEDIT4; anything else is rejected.
-/// Returns the unescaped string and the index just after the closing quote.
+/**
+ * @brief Parses a registry quoted string at text[0] == '"'. Only \\ and \" escapes
+ * are defined by REGEDIT4; anything else is rejected.
+ * Returns the unescaped string and the index just after the closing quote.
+ */
 [[nodiscard]] auto parse_quoted(std::string_view text, std::size_t line) -> std::pair<std::string, std::size_t>
 {
     std::string result;
@@ -147,8 +149,10 @@ constexpr unsigned kHexRadix = 16;
     return std::string(text);
 }
 
-/// Splits "name=value" (name optionally quoted). Returns the name and the
-/// offset of the value text in `line_text`.
+/**
+ * @brief Splits "name=value" (name optionally quoted). Returns the name and the
+ * offset of the value text in `line_text`.
+ */
 [[nodiscard]] auto parse_name(std::string_view line_text, std::size_t line) -> std::pair<std::string, std::size_t>
 {
     std::string name;
@@ -177,7 +181,7 @@ constexpr unsigned kHexRadix = 16;
     return {std::move(name), pos + 1};
 }
 
-/// Physical lines of the input with 1-based numbers.
+/** @brief Physical lines of the input with 1-based numbers. */
 class LineReader {
 public:
     explicit LineReader(std::string_view text) noexcept : text_(text) {}

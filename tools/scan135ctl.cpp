@@ -296,7 +296,7 @@ template <typename T> auto triple(const std::array<T, 3>& v) -> std::string
     return std::to_string(+v[0]) + " / " + std::to_string(+v[1]) + " / " + std::to_string(+v[2]);
 }
 
-/// Scan mode from the command line: resolution, film and IR (lines unset).
+/** @brief Scan mode from the command line: resolution, film and IR (lines unset). */
 auto describe(const scan135::genesys::ScanRequest& request) -> std::string
 {
     return std::to_string(request.dpi) + " dpi " +
@@ -350,7 +350,7 @@ auto cmd_calibrate(const std::string& ini_path, const scan135::genesys::ScanRequ
     return kExitOk;
 }
 
-/// Where the scan's lines go: PPM (+ PGM for IR) or TIFF, chosen by the file name.
+/** @brief Where the scan's lines go: PPM (+ PGM for IR) or TIFF, chosen by the file name. */
 class ImageOutput {
 public:
     ImageOutput() = default;
@@ -360,10 +360,10 @@ public:
     auto operator=(ImageOutput&&) -> ImageOutput& = delete;
     virtual ~ImageOutput() = default;
 
-    /// Pixel-interleaved samples: R,G,B or R,G,B,IR.
+    /** @brief Pixel-interleaved samples: R,G,B or R,G,B,IR. */
     virtual void write_line(const std::vector<std::uint16_t>& line) = 0;
     virtual void finish() = 0;
-    /// The files written, for the report.
+    /** @brief The files written, for the report. */
     [[nodiscard]] virtual auto files() const -> std::string = 0;
 };
 
@@ -377,7 +377,7 @@ auto open_output(const std::string& path) -> std::ofstream
     return file;
 }
 
-/// 16-bit PPM; with a 4th (IR) channel that one goes to <path>.ir.pgm. Samples are big-endian.
+/** @brief 16-bit PPM; with a 4th (IR) channel that one goes to <path>.ir.pgm. Samples are big-endian. */
 class PnmOutput final : public ImageOutput {
 public:
     PnmOutput(const std::string& path, std::size_t width, std::size_t lines, std::size_t channels)
@@ -429,7 +429,7 @@ private:
     std::vector<char> ir_row_;
 };
 
-/// 16-bit deflate TIFF, RGB or RGBI. Reports the time spent compressing and writing.
+/** @brief 16-bit deflate TIFF, RGB or RGBI. Reports the time spent compressing and writing. */
 class TiffOutput final : public ImageOutput {
 public:
     TiffOutput(const std::string& path, const scan135::image::TiffFormat& format)
@@ -469,9 +469,11 @@ private:
     std::uint64_t bytes_{};
 };
 
-/// Runs another output on a worker thread, so the scan's USB read loop never
-/// waits for compression or the disk (the scanner's buffer must not fill up).
-/// The queue is unbounded; a write error is rethrown by the next call.
+/**
+ * @brief Runs another output on a worker thread, so the scan's USB read loop never
+ * waits for compression or the disk (the scanner's buffer must not fill up).
+ * The queue is unbounded; a write error is rethrown by the next call.
+ */
 class AsyncOutput final : public ImageOutput {
 public:
     explicit AsyncOutput(std::unique_ptr<ImageOutput> inner) : inner_(std::move(inner)), worker_([this] { run(); })
@@ -628,7 +630,7 @@ auto cmd_scan(const std::string& ini_path, const std::string& out_path, std::str
     return kExitOk;
 }
 
-/// A 16-bit binary PNM (P6 colour or P5 grey), header read, samples next.
+/** @brief A 16-bit binary PNM (P6 colour or P5 grey), header read, samples next. */
 struct PnmInput {
     std::ifstream file;
     std::size_t width{};

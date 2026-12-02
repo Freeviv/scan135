@@ -17,8 +17,10 @@ namespace {
 
 using ::testing::ElementsAre;
 
-/// Minimal independent TIFF reader: first IFD, chunky 16-bit strips,
-/// compression 1 or 8, predictor 1 or 2, classic or BigTIFF.
+/**
+ * @brief Minimal independent TIFF reader: first IFD, chunky 16-bit strips,
+ * compression 1 or 8, predictor 1 or 2, classic or BigTIFF.
+ */
 class TiffReader {
 public:
     explicit TiffReader(std::string file) : file_(std::move(file))
@@ -71,7 +73,7 @@ public:
     [[nodiscard]] auto has(std::uint16_t t) const -> bool { return tags_.count(t) != 0; }
     [[nodiscard]] auto text(std::uint16_t t) const -> const std::string& { return text_.at(t); }
 
-    /// All samples, decoded.
+    /** @brief All samples, decoded. */
     [[nodiscard]] auto samples() const -> std::vector<std::uint16_t>
     {
         const std::uint64_t width = tag(256).at(0);
@@ -149,7 +151,7 @@ private:
     std::map<std::uint16_t, std::string> text_;
 };
 
-/// A deterministic test pattern: ramps plus wrap-around neighbours for the predictor.
+/** @brief A deterministic test pattern: ramps plus wrap-around neighbours for the predictor. */
 auto pattern_line(std::uint32_t width, std::uint16_t channels, std::uint32_t y) -> std::vector<std::uint16_t>
 {
     std::vector<std::uint16_t> line;
@@ -341,7 +343,7 @@ TEST(TiffWriter, ReportsWriteErrors)
     EXPECT_THROW(TiffWriter(out, small(3, TiffCompression::Deflate)), std::runtime_error);
 }
 
-/// A seekable buffer that refuses to grow past `limit` bytes (a full disk).
+/** @brief A seekable buffer that refuses to grow past `limit` bytes (a full disk). */
 class FullDisk : public std::stringbuf {
 public:
     explicit FullDisk(std::streamsize limit) : limit_(limit) {}

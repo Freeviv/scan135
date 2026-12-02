@@ -21,7 +21,7 @@ public:
     MOCK_METHOD(usb::Bytes, interrupt_in, (std::size_t length, std::chrono::milliseconds timeout), (override));
 };
 
-/// Matches a ControlSetup field by field.
+/** @brief Matches a ControlSetup field by field. */
 MATCHER_P4(SetupIs, want_type, want_request, want_value, want_index, "")
 {
     return arg.request_type == want_type && arg.request == want_request && arg.value == want_value &&

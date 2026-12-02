@@ -146,8 +146,10 @@ auto px(double mm) -> std::size_t
     return static_cast<std::size_t>(std::lround(mm * kDpi / 25.4));
 }
 
-/// A synthetic 600 dpi scan of a holder head with the measured geometry:
-/// bright above line `top`, dark holder below, open holes as given.
+/**
+ * @brief A synthetic 600 dpi scan of a holder head with the measured geometry:
+ * bright above line `top`, dark holder below, open holes as given.
+ */
 auto holder_scan(std::size_t top, std::array<bool, kHolderCodeHoles> holes, std::size_t channels = 3)
     -> std::vector<Line>
 {

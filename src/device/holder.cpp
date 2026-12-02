@@ -46,7 +46,7 @@ void add_steps(std::vector<RegisterWrite>& writes, std::uint32_t steps)
     writes.push_back({kRegFeedSteps + 2, byte_of(steps, 0)});
 }
 
-/// The first move after holder insertion: only direction and distance.
+/** @brief The first move after holder insertion: only direction and distance. */
 auto short_move_setup(std::uint8_t motor, std::uint32_t steps) -> std::vector<RegisterWrite>
 {
     std::vector<RegisterWrite> writes{{kRegMotorControl, motor}, {0xAE, 0x00}, {0xAF, 0xFF}};
@@ -54,9 +54,11 @@ auto short_move_setup(std::uint8_t motor, std::uint32_t steps) -> std::vector<Re
     return writes;
 }
 
-/// Later moves: the Windows driver rewrites its copy of the motor registers.
-/// 0x7E/0x7F are the model file defaults, 0x90..0x92 the value every mode
-/// section of the model file sets.
+/**
+ * @brief Later moves: the Windows driver rewrites its copy of the motor registers.
+ * 0x7E/0x7F are the model file defaults, 0x90..0x92 the value every mode
+ * section of the model file sets.
+ */
 auto full_move_setup(std::uint8_t motor, std::uint32_t steps) -> std::vector<RegisterWrite>
 {
     std::vector<RegisterWrite> writes{{0x1C, 0x00}, {kRegMotorControl, motor}};
@@ -68,8 +70,10 @@ auto full_move_setup(std::uint8_t motor, std::uint32_t steps) -> std::vector<Reg
     return writes;
 }
 
-/// Switches the motor power off (SANE gl124 stop: clear MTRPWR). Best effort:
-/// used while another error is already being reported.
+/**
+ * @brief Switches the motor power off (SANE gl124 stop: clear MTRPWR). Best effort:
+ * used while another error is already being reported.
+ */
 void stop_motor(genesys::Protocol& protocol) noexcept
 {
     try {
@@ -80,7 +84,7 @@ void stop_motor(genesys::Protocol& protocol) noexcept
     }
 }
 
-/// Polls 0x101 until the motor has started (MOTORENB set) and stopped again.
+/** @brief Polls 0x101 until the motor has started (MOTORENB set) and stopped again. */
 auto wait_for_motor(genesys::Protocol& protocol, const MotionTiming& timing) -> std::uint8_t
 {
     bool started = false;
@@ -117,7 +121,7 @@ auto move(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup, 
     return wait_for_motor(protocol, timing);
 }
 
-/// Throws unless the scanner is powered up and the motor idle. Returns the status.
+/** @brief Throws unless the scanner is powered up and the motor idle. Returns the status. */
 auto check_ready(genesys::Protocol& protocol) -> std::uint8_t
 {
     const std::uint8_t status = protocol.read_register(kRegStatus);
@@ -130,7 +134,7 @@ auto check_ready(genesys::Protocol& protocol) -> std::uint8_t
     return status;
 }
 
-/// check_ready() plus: a holder is at the slot entrance (loader sensor).
+/** @brief check_ready() plus: a holder is at the slot entrance (loader sensor). */
 void check_ready_to_feed(genesys::Protocol& protocol)
 {
     if ((check_ready(protocol) & kStatusLoaderSensor) == 0) {

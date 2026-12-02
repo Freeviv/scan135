@@ -23,7 +23,7 @@ using ::testing::Contains;
 using ::testing::HasSubstr;
 using ::testing::Not;
 
-/// RGB16 line data: value(pixel, channel, line) for `lines` x `width` pixels.
+/** @brief RGB16 line data: value(pixel, channel, line) for `lines` x `width` pixels. */
 auto image(std::size_t width, std::size_t lines,
            const std::function<std::uint16_t(std::size_t, std::size_t, std::size_t)>& value) -> usb::Bytes
 {
@@ -41,7 +41,7 @@ auto image(std::size_t width, std::size_t lines,
     return out;
 }
 
-/// Offset probe line: optical black pixels 0..30 at `black`, the rest lit.
+/** @brief Offset probe line: optical black pixels 0..30 at `black`, the rest lit. */
 auto probe(std::uint16_t black) -> usb::Bytes
 {
     return image(512, 1,
@@ -70,7 +70,7 @@ protected:
         scanner.reads[0x33] = {0x8E};
     }
 
-    /// Reads with known answers (see the test below).
+    /** @brief Reads with known answers (see the test below). */
     void queue_reads(std::uint16_t white_gain_read = 26000)
     {
         scanner.bulk_responses = {
@@ -211,8 +211,10 @@ TEST_F(CalibrationTest, RefusesBeforePowerOn)
     EXPECT_EQ(scanner.log.size(), 1U); // only the status read
 }
 
-/// Toggle (IR) mode: every read holds two lines per line, IR exposure first.
-/// The IR lines carry values that would give wrong AFE results if used.
+/**
+ * @brief Toggle (IR) mode: every read holds two lines per line, IR exposure first.
+ * The IR lines carry values that would give wrong AFE results if used.
+ */
 class ToggleCalibrationTest : public CalibrationTest {
 protected:
     void SetUp() override
@@ -311,8 +313,10 @@ TEST_F(ToggleCalibrationTest, IrLedOffForTheDarkRead)
     EXPECT_THAT(scanner.log, Contains("WREG 032=bf"));
 }
 
-/// Registers in effect at the start of a calibration read, as recorded.
-/// -1: not checked.
+/**
+ * @brief Registers in effect at the start of a calibration read, as recorded.
+ * -1: not checked.
+ */
 struct ReadRegisters {
     std::size_t read; ///< 0/1 probes, 2 gain read, 3/4 probes again, 5 dark, 6 white
     long lincnt;      ///< 0x25..0x27
@@ -332,9 +336,11 @@ struct ModeCase {
     std::vector<ReadRegisters> reads;
 };
 
-/// Values from recording05 (1200 dpi), recording03 (negative 600 dpi),
-/// recording00 (7200 dpi) and the recording02 sweep (2400 dpi with IR),
-/// decoded per read.
+/**
+ * @brief Values from recording05 (1200 dpi), recording03 (negative 600 dpi),
+ * recording00 (7200 dpi) and the recording02 sweep (2400 dpi with IR),
+ * decoded per read.
+ */
 auto mode_cases() -> const std::vector<ModeCase>&
 {
     static const std::vector<ModeCase> cases{
@@ -374,7 +380,7 @@ auto mode_cases() -> const std::vector<ModeCase>&
     return cases;
 }
 
-/// Every line `times` times (toggle reads hold an IR and a visible line per line).
+/** @brief Every line `times` times (toggle reads hold an IR and a visible line per line). */
 auto repeated_lines(const usb::Bytes& data, std::size_t width, std::size_t times) -> usb::Bytes
 {
     const std::size_t line_bytes = width * 6;
@@ -415,7 +421,7 @@ protected:
         }
     }
 
-    /// Register state at the start of each read (0x0F = 01), from the log.
+    /** @brief Register state at the start of each read (0x0F = 01), from the log. */
     [[nodiscard]] auto states_at_reads() const -> std::vector<std::map<std::uint16_t, std::uint8_t>>
     {
         std::vector<std::map<std::uint16_t, std::uint8_t>> states;
@@ -483,8 +489,10 @@ TEST_P(CalibrationModeTest, ShadingTablesHaveTheScanWidth)
 INSTANTIATE_TEST_SUITE_P(RecordedModes, CalibrationModeTest, ::testing::ValuesIn(mode_cases()),
                          [](const ::testing::TestParamInfo<ModeCase>& param) { return std::string(param.param.name); });
 
-/// 3600 dpi without IR is not captured: expected values follow the rules all
-/// recorded modes obey (NOTES.md): 2400 dpi IR with 0x28..0x2A + 44 and one exposure.
+/**
+ * @brief 3600 dpi without IR is not captured: expected values follow the rules all
+ * recorded modes obey (NOTES.md): 2400 dpi IR with 0x28..0x2A + 44 and one exposure.
+ */
 auto derived_mode_cases() -> const std::vector<ModeCase>&
 {
     static const std::vector<ModeCase> cases{

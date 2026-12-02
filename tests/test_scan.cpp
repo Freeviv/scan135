@@ -57,8 +57,10 @@ protected:
     genesys::ScanPlan plan = genesys::plan_scan({600, genesys::FilmMode::Positive, false, 200});
     ScanOptions options;
     std::vector<std::vector<std::uint16_t>> lines;
-    /// 0x101 from the last line on, as on the hardware: 0xD5 after the scan,
-    /// 0xD1/0xF1 while the holder travels back (AGOHOME), 0xF8 once home.
+    /**
+     * @brief 0x101 from the last line on, as on the hardware: 0xD5 after the scan,
+     * 0xD1/0xF1 while the holder travels back (AGOHOME), 0xF8 once home.
+     */
     std::deque<std::uint8_t> status_after_scan{0xD5, 0xD1, 0xF1, 0xF8};
     LineSink sink = [this](const std::vector<std::uint16_t>& line) {
         lines.push_back(line);
@@ -95,8 +97,10 @@ protected:
                                   image(shading_width, kShadingLines, flat(40000))};
     }
 
-    /// Raw scan stream: sample = 1000 * channel + raw line number, so the
-    /// aligned output shows which raw line each channel came from.
+    /**
+     * @brief Raw scan stream: sample = 1000 * channel + raw line number, so the
+     * aligned output shows which raw line each channel came from.
+     */
     void queue_scan()
     {
         const std::size_t width = plan.geometry.transfer_pixels;
@@ -264,7 +268,7 @@ TEST_F(ScanTest, HolderNotReturningIsAnError)
                 ElementsAre("WREG 002=20", "8C 10=0d", "8C 13=0d")); // motor off, then clocks idle
 }
 
-/// Every line twice: toggle reads hold an IR and a visible line per line.
+/** @brief Every line twice: toggle reads hold an IR and a visible line per line. */
 auto doubled(const usb::Bytes& data, std::size_t width) -> usb::Bytes
 {
     const std::size_t line_bytes = width * 6;
@@ -295,8 +299,10 @@ protected:
         queue_ir_scan();
     }
 
-    /// Stream: even lines IR (all channels 7000 + x), odd lines visible
-    /// (1000 * channel + x).
+    /**
+     * @brief Stream: even lines IR (all channels 7000 + x), odd lines visible
+     * (1000 * channel + x).
+     */
     void queue_ir_scan()
     {
         const std::size_t width = plan.geometry.transfer_pixels;

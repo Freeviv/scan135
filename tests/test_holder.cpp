@@ -51,14 +51,14 @@ protected:
     }
 };
 
-/// Upload of the holder slope table to tables 3 and 4.
+/** @brief Upload of the holder slope table to tables 3 and 4. */
 auto tables_upload() -> std::vector<std::string>
 {
     return {"BULKHDR idx=0001 addr=1000c000 len=512", "BULK OUT len=512", "BULKHDR idx=0001 addr=10010000 len=512",
             "BULK OUT len=512"};
 }
 
-/// Register setup of the later holder moves, as recorded.
+/** @brief Register setup of the later holder moves, as recorded. */
 auto full_move_line(const std::string& motor_and_steps) -> std::string
 {
     return "WREG 01c=00 " + motor_and_steps +

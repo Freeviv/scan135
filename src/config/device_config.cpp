@@ -23,7 +23,7 @@ constexpr unsigned kHexRadix = 16;
     return c == '\\' || c == '/';
 }
 
-/// Splits on '\' and '/'. Empty segments are dropped.
+/** @brief Splits on '\' and '/'. Empty segments are dropped. */
 [[nodiscard]] auto split_path(std::string_view path) -> std::vector<std::string>
 {
     std::vector<std::string> segments;
@@ -45,7 +45,7 @@ constexpr unsigned kHexRadix = 16;
     return segments;
 }
 
-/// Mode paths come from users: only plain segment names are allowed.
+/** @brief Mode paths come from users: only plain segment names are allowed. */
 [[nodiscard]] auto split_mode_path(std::string_view path) -> std::vector<std::string>
 {
     auto segments = split_path(path);
@@ -62,7 +62,7 @@ constexpr unsigned kHexRadix = 16;
     return util::to_hex(value, 4);
 }
 
-/// Joins path segments with '\' (registry key syntax).
+/** @brief Joins path segments with '\' (registry key syntax). */
 [[nodiscard]] auto join_path(const std::vector<std::string>& path) -> std::string
 {
     std::string name;
@@ -80,7 +80,7 @@ constexpr unsigned kHexRadix = 16;
     return text.size() >= suffix.size() && text.substr(text.size() - suffix.size()) == suffix;
 }
 
-/// Parses 1..max_digits hex digits; std::nullopt if not a hex number.
+/** @brief Parses 1..max_digits hex digits; std::nullopt if not a hex number. */
 [[nodiscard]] auto parse_hex(std::string_view text, std::size_t max_digits) noexcept -> std::optional<std::uint64_t>
 {
     if (text.size() > max_digits) {

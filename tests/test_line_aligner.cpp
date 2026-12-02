@@ -66,8 +66,10 @@ TEST(DecodeLe16, RejectsOddLength)
 
 // --- LineAligner -------------------------------------------------------------------
 
-/// Stream line s of a 1-pixel scan: each channel encodes the scene line it
-/// belongs to (R lags 4, G lags 2, B none) plus a channel marker.
+/**
+ * @brief Stream line s of a 1-pixel scan: each channel encodes the scene line it
+ * belongs to (R lags 4, G lags 2, B none) plus a channel marker.
+ */
 auto stream_line(int s) -> Line
 {
     auto sample = [](int scene, int channel) {

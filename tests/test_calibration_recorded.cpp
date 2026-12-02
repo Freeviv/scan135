@@ -29,8 +29,10 @@ constexpr std::size_t kEntries = 18;      // 6 pixels x 3 channels
 constexpr std::size_t kColumnLines = 128; // lines of a shading read
 constexpr double kLineGain = 0xD600;
 
-/// One shading entry: index (pixel * 3 + channel), trimmed means of the dark
-/// and white reads, and the uploaded {dark, gain}.
+/**
+ * @brief One shading entry: index (pixel * 3 + channel), trimmed means of the dark
+ * and white reads, and the uploaded {dark, gain}.
+ */
 struct RecordedEntry {
     std::size_t index;
     std::uint16_t dark_mean;
@@ -40,7 +42,7 @@ struct RecordedEntry {
 };
 
 struct RecordedSession {
-    /// Optical black means: pass 1 at +128 and +255, pass 2 at +128 and +255.
+    /** @brief Optical black means: pass 1 at +128 and +255, pass 2 at +128 and +255. */
     std::array<std::array<double, 3>, 4> black;
     std::array<double, 3> gain_level; ///< p95 of the gain read
     // What the driver programmed.
@@ -81,7 +83,7 @@ constexpr RecordedSession kIr{
     {11, 27, 18},
 };
 
-/// No IR: the only table (0x14000), PIXELGAIN 0x14000, 0x14800, 0x15600.
+/** @brief No IR: the only table (0x14000), PIXELGAIN 0x14000, 0x14800, 0x15600. */
 constexpr std::array<RecordedEntry, kEntries> kNoIrEntries{{
     {0, 267, 480, 267, 65535},
     {1, 459, 510, 459, 65535},
@@ -103,7 +105,7 @@ constexpr std::array<RecordedEntry, kEntries> kNoIrEntries{{
     {2591, 532, 46639, 532, 30756},
 }};
 
-/// IR mode, IR exposure: table at 0x14000, PIXELGAIN 0xF000 x 3.
+/** @brief IR mode, IR exposure: table at 0x14000, PIXELGAIN 0xF000 x 3. */
 constexpr std::array<RecordedEntry, kEntries> kIrExposureEntries{{
     {0, 386, 472, 386, 65535},
     {1, 609, 505, 609, 65535},
@@ -125,7 +127,7 @@ constexpr std::array<RecordedEntry, kEntries> kIrExposureEntries{{
     {2591, 734, 31454, 734, 32003},
 }};
 
-/// IR mode, visible exposure: table at 0x34000, PIXELGAIN 0x16000 x 3.
+/** @brief IR mode, visible exposure: table at 0x34000, PIXELGAIN 0x16000 x 3. */
 constexpr std::array<RecordedEntry, kEntries> kVisibleExposureEntries{{
     {0, 390, 461, 390, 65535},
     {1, 613, 494, 613, 65535},
@@ -147,7 +149,7 @@ constexpr std::array<RecordedEntry, kEntries> kVisibleExposureEntries{{
     {2591, 730, 46610, 730, 31675},
 }};
 
-/// IR mode, IR exposure, entry 300 (pixel 100, R): the 128 raw samples.
+/** @brief IR mode, IR exposure, entry 300 (pixel 100, R): the 128 raw samples. */
 constexpr std::array<std::uint16_t, kColumnLines> kIrDarkColumn{
     {591, 554, 599, 602, 514, 400, 611, 526, 704, 568, 465, 587, 640, 594, 602, 548, 596, 610, 561, 529, 586, 546,
      502, 495, 559, 597, 618, 677, 655, 572, 456, 775, 557, 502, 573, 566, 655, 470, 582, 638, 553, 570, 623, 565,

@@ -86,20 +86,31 @@ public:
      */
     Scanner(std::unique_ptr<usb::Transport> transport, config::DeviceConfig model, device::MotionTiming timing);
 
-    Scanner(const Scanner&) = delete;
-    auto operator=(const Scanner&) -> Scanner& = delete;
+    Scanner(const Scanner&) = delete;                    ///< not copyable
+    auto operator=(const Scanner&) -> Scanner& = delete; ///< not copyable
+    /**
+     * @brief Takes over the connection.
+     * @param other Left empty: it may only be destroyed or assigned to.
+     */
     Scanner(Scanner&& other) noexcept;
+    /**
+     * @brief Takes over the connection; the previous one is closed.
+     * @param other Left empty: it may only be destroyed or assigned to.
+     * @return This scanner.
+     */
     auto operator=(Scanner&& other) noexcept -> Scanner&;
-    ~Scanner();
+    ~Scanner(); ///< closes the connection
 
     /**
      * @brief Loads the 135i's model file Scanapi_07b3_1436.ini (from the Windows driver).
+     * @param model_file Path of the file.
+     * @return The model, for the constructor.
      * @throws ConfigError if it is missing, malformed or for another device.
      */
     [[nodiscard]] static auto load_model(const std::filesystem::path& model_file) -> config::DeviceConfig;
 
     /** @name Power-on */
-    ///@{
+    /** @brief @{ */
 
     /** @return true once the power-on sequence ran since the scanner was switched on. */
     [[nodiscard]] auto initialised() -> bool;
@@ -118,10 +129,10 @@ public:
      * @return true if it ran.
      */
     auto initialise(const device::PowerOnOptions& options) -> bool;
-    ///@}
+    /** @brief @} */
 
     /** @name Film holder */
-    ///@{
+    /** @brief @{ */
 
     /** @return where the holder is, from the entrance and the inside sensor. */
     [[nodiscard]] auto holder() -> HolderPosition;
@@ -146,19 +157,22 @@ public:
      * @throws ProtocolError without a holder inside or if the move fails.
      */
     void eject_holder();
-    ///@}
+    /** @brief @} */
 
     /** @name Calibration and scan */
-    ///@{
+    /** @brief @{ */
 
     /**
-     * @brief The plan of a request: output width (geometry.output_pixels), raw line count etc.
+     * @brief The plan of a request, without device access.
+     * @param request What to scan.
+     * @return Output width (geometry.output_pixels), raw line count etc.
      * @throws std::invalid_argument for an unsupported request.
      */
     [[nodiscard]] static auto plan(const genesys::ScanRequest& request) -> genesys::ScanPlan;
 
     /**
-     * @return samples per pixel the scan delivers: 3 (R,G,B) or 4 (R,G,B,IR).
+     * @param request What to scan.
+     * @return Samples per pixel the scan delivers: 3 (R,G,B) or 4 (R,G,B,IR).
      * @throws std::invalid_argument for an unsupported request.
      */
     [[nodiscard]] static auto channels(const genesys::ScanRequest& request) -> std::size_t;
@@ -193,21 +207,26 @@ public:
      */
     auto scan(const genesys::ScanRequest& request, const device::CalibrationResult& calibration,
               const device::LineSink& sink) -> device::ScanReport;
-    ///@}
+    /** @brief @} */
 
     /**
      * @brief Waits for the next button press or holder insertion.
+     * @param timeout How long to wait.
      * @return The event, or std::nullopt after @p timeout.
      */
     [[nodiscard]] auto wait_for_event(std::chrono::milliseconds timeout) -> std::optional<device::DeviceEvent>;
 
     /** @name Lower layers */
-    ///@{
+    /** @brief @{ */
+    /** @return The register and bulk protocol, for the device:: functions. */
     [[nodiscard]] auto protocol() noexcept -> genesys::Protocol&;
+    /** @return The USB transport, e.g. for device::wait_for_event(). */
     [[nodiscard]] auto transport() noexcept -> usb::Transport&;
+    /** @return The model file. */
     [[nodiscard]] auto model() const noexcept -> const config::DeviceConfig&;
+    /** @return The waits and timeouts of motor moves. */
     [[nodiscard]] auto timing() const noexcept -> const device::MotionTiming&;
-    ///@}
+    /** @brief @} */
 
 private:
     struct Impl;
