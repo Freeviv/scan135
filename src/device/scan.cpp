@@ -222,7 +222,7 @@ ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& s
         report.output_lines = output_lines;
         protocol.end_scan();
         report.status_after = protocol.read_register(kRegStatus);
-        detail::finish_session(protocol, gpio);
+        detail::finish_session(protocol, gpio, false); // clocks stay at the scan value while the holder returns
     }
     catch (...) {
         try {
@@ -238,8 +238,20 @@ ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& s
         throw;
     }
     // As the Windows driver: lamp off and GPIOs restored while the holder is
-    // still travelling back (AGOHOME); then wait until it is home.
-    report.status_home = wait_for_holder_home(protocol, timing).status;
+    // still travelling back (AGOHOME); then wait until it is home. Only then the
+    // clocks go idle: switching them during the return stopped it at 7200 dpi.
+    try {
+        report.status_home = wait_for_holder_home(protocol, timing).status;
+    }
+    catch (...) {
+        try {
+            detail::idle_clocks(protocol);
+        }
+        catch (...) { // NOLINT(bugprone-empty-catch): report the original error
+        }
+        throw;
+    }
+    detail::idle_clocks(protocol);
     return report;
 }
 

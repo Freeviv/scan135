@@ -311,7 +311,16 @@ GpioSnapshot save_gpio(genesys::Protocol& protocol)
     return saved;
 }
 
-void finish(genesys::Protocol& protocol, const GpioSnapshot& gpio)
+void write_idle_clocks(genesys::Protocol& protocol)
+{
+    protocol.write_0x8c(k8cIndexClock1, k8cClockIdle);
+    protocol.write_0x8c(k8cIndexClock2, k8cClockIdle);
+}
+
+/// Lamp off, shutter closed, GPIOs restored; clocks idle unless the holder is
+/// still travelling (AGOHOME after a scan): the Windows driver leaves them at the
+/// scan value then, and switching them stopped the return at 7200 dpi (NOTES.md).
+void finish(genesys::Protocol& protocol, const GpioSnapshot& gpio, bool idle_clocks = true)
 {
     protocol.write_register(kRegLamp, kLampOff);
     protocol.write_register(kRegScanControl, kScanIdleShading);
@@ -319,8 +328,9 @@ void finish(genesys::Protocol& protocol, const GpioSnapshot& gpio)
                             static_cast<std::uint8_t>(protocol.read_register(kRegShutter) & ~unsigned{kShutterBit}));
     protocol.write_register(kRegLamp, kLampPulse);
     protocol.write_register(kRegLamp, kLampIdle);
-    protocol.write_0x8c(k8cIndexClock1, k8cClockIdle);
-    protocol.write_0x8c(k8cIndexClock2, k8cClockIdle);
+    if (idle_clocks) {
+        write_idle_clocks(protocol);
+    }
     for (std::size_t i = 0; i < kGpioRegisters.size(); ++i) {
         protocol.write_register(kGpioRegisters[i], gpio[i]);
     }
@@ -615,9 +625,14 @@ GpioSnapshot save_gpio_state(genesys::Protocol& protocol)
     return save_gpio(protocol);
 }
 
-void finish_session(genesys::Protocol& protocol, const GpioSnapshot& gpio)
+void finish_session(genesys::Protocol& protocol, const GpioSnapshot& gpio, bool idle_clocks)
 {
-    finish(protocol, gpio);
+    finish(protocol, gpio, idle_clocks);
+}
+
+void idle_clocks(genesys::Protocol& protocol)
+{
+    write_idle_clocks(protocol);
 }
 
 CalibrationResult run_calibration(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,

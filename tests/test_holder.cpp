@@ -237,6 +237,19 @@ TEST_F(HolderTest, WaitForHomeReturnsAtOnceWhenIdle)
     EXPECT_TRUE(sleeps.empty());
 }
 
+TEST_F(HolderTest, WaitForHomeRejectsAMotorStopWithoutFeedFinished)
+{
+    // 0xD8: motor off but FEEDFSH clear, the holder stopped on its way back.
+    scanner.reads[kRegStatus] = {0xD1, 0xD8};
+    try {
+        static_cast<void>(wait_for_holder_home(protocol, timing));
+        FAIL() << "expected ProtocolError";
+    }
+    catch (const ProtocolError& e) {
+        EXPECT_THAT(e.what(), HasSubstr("0xd8"));
+    }
+}
+
 TEST_F(HolderTest, WaitForHomeTimesOutAndStopsTheMotor)
 {
     scanner.reads[kRegStatus] = {0xD1}; // never home

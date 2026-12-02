@@ -75,11 +75,13 @@ struct HolderReport {
 /// switched off).
 HolderReport feed_holder(genesys::Protocol& protocol, const MotionTiming& timing);
 
-/// Waits until a running motor has stopped (0x101 MOTORENB clear), e.g. while
-/// the holder travels back home after a scan (the scan sets AGOHOME). Returns
-/// at once if the motor is idle. The status is 0xF8 once the holder is home.
+/// Waits until the holder is home after a scan (the scan sets AGOHOME): the
+/// motor has stopped (0x101 MOTORENB clear) with FEEDFSH set, status 0xF8 as in
+/// every recording. Returns at once if that is already so.
 ///
-/// Throws ProtocolError (after switching the motor off) if the motor still
+/// Throws ProtocolError if the motor stops with FEEDFSH clear (the return
+/// ended early, e.g. 0xD8 after a full-holder 7200 dpi scan whose clocks were
+/// switched during the return), or, after switching the motor off, if it still
 /// runs after MotionTiming::home_timeout.
 HolderReport wait_for_holder_home(genesys::Protocol& protocol, const MotionTiming& timing);
 

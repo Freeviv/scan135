@@ -15,8 +15,13 @@ using GpioSnapshot = std::array<std::uint8_t, 4>;
 
 [[nodiscard]] GpioSnapshot save_gpio_state(genesys::Protocol& protocol);
 
-/// Lamp off, shutter bit cleared, clocks idle, GPIO restored.
-void finish_session(genesys::Protocol& protocol, const GpioSnapshot& gpio);
+/// Lamp off, shutter bit cleared, GPIO restored, and with `idle_clocks` the
+/// clocks idle (0x8C = 0x0D). Pass false while the holder still travels home
+/// after a scan and call idle_clocks() once it is there.
+void finish_session(genesys::Protocol& protocol, const GpioSnapshot& gpio, bool idle_clocks = true);
+
+/// Clocks idle (0x8C wIndex 0x10/0x13 = 0x0D), as after the power-on.
+void idle_clocks(genesys::Protocol& protocol);
 
 /// The calibration without the closing finish_session(): the lamp stays on,
 /// the final shading table is uploaded, the AFE holds the scan offsets.

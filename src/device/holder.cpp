@@ -3,6 +3,7 @@
 #include "scan135/device/power_on.hpp"
 #include "scan135/error.hpp"
 #include "scan135/genesys/scan_plan.hpp"
+#include "scan135/util/text.hpp"
 
 #include <thread>
 #include <vector>
@@ -201,6 +202,10 @@ HolderReport wait_for_holder_home(genesys::Protocol& protocol, const MotionTimin
     for (std::chrono::milliseconds elapsed{0};; elapsed += timing.poll_interval) {
         const std::uint8_t status = protocol.read_register(kRegStatus);
         if ((status & kStatusMotorEnabled) == 0) {
+            if ((status & kStatusFeedFinished) == 0) {
+                throw ProtocolError("the holder stopped before reaching home (status 0x" + util::to_hex(status, 2) +
+                                    ", FEEDFSH clear); it may stick out at the back");
+            }
             return HolderReport{status};
         }
         if (elapsed >= timing.home_timeout) {

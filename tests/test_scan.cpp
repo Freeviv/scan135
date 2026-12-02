@@ -20,6 +20,8 @@ namespace {
 
 using test::FakeScanner;
 using ::testing::Contains;
+using ::testing::ElementsAre;
+using ::testing::HasSubstr;
 using ::testing::Not;
 
 usb::Bytes image(std::size_t width, std::size_t lines,
@@ -179,7 +181,32 @@ TEST_F(ScanTest, WaitsUntilTheHolderIsHome)
     const auto restore = std::find(scanner.log.rbegin(), scanner.log.rend(), "WREG 032=8f");
     ASSERT_NE(restore, scanner.log.rend());
     EXPECT_EQ(std::count(scanner.log.rbegin(), restore, std::string("RREG 101")), 3); // D1, F1, F8
-    EXPECT_EQ(scanner.log.back(), "RREG 101");
+    // The clocks go idle only once the holder is home (as the Windows driver,
+    // which leaves them during the return; switching them stopped it at 7200 dpi).
+    const auto end_scan = std::find(scanner.log.rbegin(), scanner.log.rend(), "OUT 008d/0000");
+    ASSERT_NE(end_scan, scanner.log.rend());
+    EXPECT_EQ(std::count_if(scanner.log.rbegin() + 2, end_scan,
+                            [](const std::string& line) { return line.rfind("8C ", 0) == 0; }),
+              0);
+    EXPECT_THAT(std::vector<std::string>(scanner.log.end() - 3, scanner.log.end()),
+                ElementsAre("RREG 101", "8C 10=0d", "8C 13=0d"));
+}
+
+TEST_F(ScanTest, HolderStoppingBeforeHomeIsAnError)
+{
+    // Full-holder 7200 dpi scan on the hardware (2026-12-02): the return ended at
+    // 0xD8 (motor off, FEEDFSH clear) with the holder still out at the back.
+    queue_calibration();
+    queue_scan();
+    status_after_scan = {0xD5, 0xD1, 0xD8};
+    try {
+        static_cast<void>(scan(protocol, setup, constants, plan, options, timing, sink));
+        FAIL() << "expected ProtocolError";
+    }
+    catch (const ProtocolError& e) {
+        EXPECT_THAT(e.what(), HasSubstr("before reaching home"));
+    }
+    EXPECT_EQ(scanner.log.back(), "8C 13=0d"); // clocks idle even then
 }
 
 TEST_F(ScanTest, HolderNotReturningIsAnError)
@@ -191,7 +218,8 @@ TEST_F(ScanTest, HolderNotReturningIsAnError)
     timing.home_timeout = std::chrono::milliseconds{30};
     EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, plan, options, timing, sink)), ProtocolError);
     EXPECT_EQ(last_lamp_write(), "WREG 003=00");
-    EXPECT_EQ(scanner.log.back(), "WREG 002=20");
+    EXPECT_THAT(std::vector<std::string>(scanner.log.end() - 3, scanner.log.end()),
+                ElementsAre("WREG 002=20", "8C 10=0d", "8C 13=0d")); // motor off, then clocks idle
 }
 
 /// Every line twice: toggle reads hold an IR and a visible line per line.

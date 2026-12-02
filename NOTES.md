@@ -422,6 +422,18 @@ gives nearly the same values as the recorded session.
 - **Full holder (2026-12-02)**: `scan --dpi 7200` to TIFF, 72 000 lines (72 052 raw, all arrived), 545 s with
   calibration and return, ~7.8 MB/s from the scanner; status after 0xD5, home 0xD8. BigTIFF 3.25 GB (raw 4.48 GB),
   compressed on the worker thread at ~13 MB/s (debug build), peak RSS 37 MB. Image complete, same layout as at 600 dpi.
+  **But the holder did not return home**: it moved back only a little and stuck out at the back; `wait_for_holder_home()`
+  took **0xD8** (MOTORENB clear, **FEEDFSH clear**) for home, and the following `eject` (3090 steps) left it inside.
+  Recovered with 22 more ejects (~1 cm each, the user watching) until 0x31 = FF / 0x101 = F0.
+  Every good return ended at 0xF8 (both recordings, all our scans before). Compared with the Windows driver (recording00
+  7200 dpi full holder, recording01 600 dpi): same scan registers (LINCNT one line less), similar amount read, but the
+  driver **never writes 0x8C after a scan**, while our `finish()` switched both clocks to idle (0x0D) right after
+  end-scan, i.e. during the AGOHOME return. The clock switch stops the return at 7200 dpi (Speed1 timing; at 600 dpi
+  and for 4000 lines at 7200 it did not matter). Fixed 2026-12-02: the clocks go idle only once the holder is home, and
+  a motor stop without FEEDFSH is reported as an error. **Verified on the hardware**: the same full-holder 7200 dpi
+  scan then returned home (0xF8, holder home confirmed by the user), 560 s in total (the return ~15 s). FEEDFSH
+  itself seems to mean "the scan's feed ran to its end" (0xF5 right after end-scan in recording00, set during the
+  return in recording01), not "home".
 
 ## Scan (600 dpi colour, no IR; IR and other modes see Calibration) → `device::scan()`, `scan135ctl scan`
 Sequence after the calibration, lamp still on (recording01/full_size_no_ir): `plan_scan()` registers (geometry,
