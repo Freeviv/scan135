@@ -153,10 +153,12 @@ TEST(ScanPlan, RejectsInvalidRequests)
     EXPECT_THROW(static_cast<void>(plan_scan({300, FilmMode::Positive, false, 100})), std::invalid_argument);
 }
 
-TEST(ScanPlan, UncapturedRegister0x2bIsRefused)
+TEST(ScanPlan, Register0x2bAt3600DpiWithoutIrIsThe2400DpiValue)
 {
-    // 3600 dpi without IR has not been captured.
-    EXPECT_THROW(static_cast<void>(plan_scan({3600, FilmMode::Positive, false, 100})), std::invalid_argument);
+    // Not captured: with IR 2400 and 3600 dpi share 0x2B, so 0x26 is assumed.
+    const ScanPlan plan = plan_scan({3600, FilmMode::Positive, false, 100});
+    EXPECT_EQ(plan.reg_0x2b, 0x26);
+    EXPECT_EQ(plan.reg_0x2b, plan_scan({2400, FilmMode::Positive, false, 100}).reg_0x2b);
 }
 
 }  // namespace

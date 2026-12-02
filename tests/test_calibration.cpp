@@ -480,11 +480,29 @@ TEST_P(CalibrationModeTest, ShadingTablesHaveTheScanWidth)
 INSTANTIATE_TEST_SUITE_P(RecordedModes, CalibrationModeTest, ::testing::ValuesIn(mode_cases()),
                          [](const ::testing::TestParamInfo<ModeCase>& param) { return std::string(param.param.name); });
 
+/// 3600 dpi without IR is not captured: expected values follow the rules all
+/// recorded modes obey (NOTES.md): 2400 dpi IR with 0x28..0x2A + 44 and one exposure.
+const std::vector<ModeCase>& derived_mode_cases()
+{
+    static const std::vector<ModeCase> cases{
+        {"positive_3600",
+         {3600, genesys::FilmMode::Positive, false, 1},
+         5184,
+         63192,
+         {{0, 1, 11107, 3, 1200, 547, 0, 1},
+          {2, 1, 13443, 31, 1200, 5219, 0, 1},
+          {5, 128, 13443, 31, 1200, 5219, 1, 1},
+          {6, 128, 13443, 31, 1200, 5219, 1, 4}}},
+    };
+    return cases;
+}
+
+INSTANTIATE_TEST_SUITE_P(DerivedModes, CalibrationModeTest, ::testing::ValuesIn(derived_mode_cases()),
+                         [](const ::testing::TestParamInfo<ModeCase>& param) { return std::string(param.param.name); });
+
 TEST_F(CalibrationTest, RefusesUnsupportedModesBeforeTouchingTheDevice)
 {
     mode.dpi = 300;
-    EXPECT_THROW(static_cast<void>(calibrate(protocol, setup, constants, mode, timing)), std::invalid_argument);
-    mode.dpi = 3600; // without IR: not captured
     EXPECT_THROW(static_cast<void>(calibrate(protocol, setup, constants, mode, timing)), std::invalid_argument);
     mode.dpi = 600;
     mode.infrared = true; // but constants without IR gains

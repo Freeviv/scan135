@@ -85,9 +85,8 @@ struct ScanPlan {
 [[nodiscard]] std::uint32_t line_length(unsigned dpi, bool infrared, std::size_t pixels) noexcept;
 
 /// Plans a scan. Throws std::invalid_argument for an unsupported resolution,
-/// zero lines, more lines than the holder area (AreaPage: 10 inches), or a
-/// combination whose reg 0x2B value has not been captured yet (no IR at
-/// 1200..3600 dpi).
+/// zero lines or more lines than the holder area (AreaPage: 10 inches).
+/// Reg 0x2B at 3600 dpi without IR is assumed (2400 dpi value), not captured.
 [[nodiscard]] ScanPlan plan_scan(const ScanRequest& request);
 
 }  // namespace scan135::genesys

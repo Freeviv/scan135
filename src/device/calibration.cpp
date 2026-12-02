@@ -379,9 +379,6 @@ ModeBlocks mode_blocks(const genesys::ScanRequest& mode)
     if (entry == kShadingReadValues.end()) {
         throw std::invalid_argument("calibration: unsupported resolution " + std::to_string(mode.dpi) + " dpi");
     }
-    if (mode.dpi == 3600 && !mode.infrared) { // NOLINT(readability-magic-numbers): see plan_scan()
-        throw std::invalid_argument("calibration: 3600 dpi without IR has not been captured yet");
-    }
     const bool ir = mode.infrared;
     const BlockTemplates& t = ir ? kToggleBlocks : kNoIrBlocks;
     const std::uint32_t exposures = ir ? 2 : 1;

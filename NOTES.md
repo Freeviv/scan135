@@ -311,7 +311,8 @@ IR. `tests/test_scan_plan.cpp` checks every case.
   negative window's extra 12 px at 600 dpi add 3, as predicted.
 - **0x2B**: no formula found. It is deterministic per mode (no IR / IR: 600 0x10 / 0x0A; 1200 0x13 / 0x0D; 1800 0x17 /
   0x10; 2400 0x26 / 0x1B; 3600 ? / 0x1B; 7200 0x2E / 0x26) and only changes between calibration steps, which may hint
-  at a buffer/timing meaning. **3600 dpi without IR is not captured** → `plan_scan()` refuses only that combination.
+  at a buffer/timing meaning. **3600 dpi without IR is not captured**; `plan_scan()` assumes the 2400 dpi value
+  **0x26** (with IR 2400 and 3600 share 0x1B). Hardware-tested 2026-12-02 (see open question B).
 - **0xD0..0xF8**: independent of resolution, one of two fixed sets. No IR: D0/D1/D2 = 0A/0A/0A, six segments of 2712
   from 104 to 16381. IR: D0/D1 = 0A/1A (no D2), segments of 2701 from 168 to 16379. F8 = 05.
 - **LINCNT** (0x25..0x27): Windows programs 10·dpi + margin per exposure (×2 for IR) and stops early with 0x8D.
@@ -498,5 +499,9 @@ Still open — to record or check (USBPcap with full snaplen, **plus a `scan_seq
   slide holder = 1 code hole, strip holder = 4), colour offsets at all resolutions, gray modes, insert/eject.
 - ~~**B. Register 0x2B without IR**~~ → **answered 2026-11-30** by recording05 (positive, no IR, 1200/1800/2400 dpi):
   0x2B = **0x13 / 0x17 / 0x26**, and 0x28..0x2A = the IR value **+ 44** at all three resolutions, so the "+44 without
-  IR" rule holds. `plan_scan()` now accepts these; only **3600 dpi without IR** stays refused (not captured; with IR
-  2400 and 3600 share 0x2B, without IR that is unconfirmed). One more recording would settle it.
+  IR" rule holds. **3600 dpi without IR** is still not captured: `plan_scan()` and `calibrate()` now use the assumed
+  0x2B = **0x26** (2400 dpi value; with IR 2400 and 3600 share 0x1B), calibration reads follow the rules of the other
+  modes. **Hardware (2026-12-02)**: calibrate + scan of the B&W negative strip, 7200 lines in 38 s, gain codes
+  40/26/33, holder home at 0xF8. Image clean: no repeated or skipped lines, R/B aligned to G (0 lines), no column
+  stripes, sharp edges; code hole 841 lines vs 561 at 2400 dpi (×1.499), width 5256 vs 3504 px. So 0x26 works; a
+  recording would still show whether the Windows driver uses the same value.
