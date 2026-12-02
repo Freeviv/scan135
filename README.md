@@ -32,7 +32,9 @@ and Windows (with WinUSB) are possible. Reverse-engineering notes: [NOTES.md](NO
 Libraries: `scan135::core` (no dependencies, holds all testable logic),
 `scan135::tiff` (16-bit TIFF writer, adds zlib) and `scan135::usb` (adds libusb).
 **Using the library in your own program: [docs/library.md](docs/library.md)**, with a
-complete example in [examples/scan_holder.cpp](examples/scan_holder.cpp).
+complete example in [examples/scan_holder.cpp](examples/scan_holder.cpp). API reference from the
+Doxygen comments (needs `doxygen`): `cmake --build --preset debug --target scan135_docs`,
+then open `build/debug/docs/html/index.html`.
 
 ### Vendor files
 
