@@ -53,7 +53,7 @@ void clear_bits(genesys::Protocol& protocol, std::uint16_t address, std::uint8_t
     protocol.write_register(address, low_byte(protocol.read_register(address) & ~static_cast<unsigned>(bits)));
 }
 
-std::uint8_t wait_for_power(genesys::Protocol& protocol)
+auto wait_for_power(genesys::Protocol& protocol) -> std::uint8_t
 {
     for (int poll = 0; poll < kMaxPowerPolls; ++poll) {
         const std::uint8_t status = protocol.read_register(kRegStatus);
@@ -66,7 +66,7 @@ std::uint8_t wait_for_power(genesys::Protocol& protocol)
 
 } // namespace
 
-PowerOnPlan make_power_on_plan(const config::Settings& root, const PowerOnOptions& options)
+auto make_power_on_plan(const config::Settings& root, const PowerOnOptions& options) -> PowerOnPlan
 {
     PowerOnPlan plan;
     genesys::RegisterSet registers = config::asic_registers(root);
@@ -95,7 +95,7 @@ PowerOnPlan make_power_on_plan(const config::Settings& root, const PowerOnOption
     return plan;
 }
 
-PowerOnReport power_on(genesys::Protocol& protocol, const PowerOnPlan& plan)
+auto power_on(genesys::Protocol& protocol, const PowerOnPlan& plan) -> PowerOnReport
 {
     PowerOnReport report;
     report.status_at_attach = protocol.read_register(kRegStatus);

@@ -41,7 +41,7 @@ struct ScanOptions {
 
 /// Options of a resolved mode: HorizontalMirror (absent or 0 = off).
 /// Throws ConfigError if the value is malformed.
-[[nodiscard]] ScanOptions scan_options(const config::Settings& mode);
+[[nodiscard]] auto scan_options(const config::Settings& mode) -> ScanOptions;
 
 struct ScanReport {
     CalibrationResult calibration;
@@ -54,21 +54,21 @@ struct ScanReport {
 /// Lines per bulk transfer, as the Windows driver reads them: as many as fit
 /// into 512 KiB, with IR an even number (whole exposure pairs). E.g. 101 at
 /// 600 dpi, 99 for negative film, 50 at 1200 dpi, 16 at 2400 dpi.
-[[nodiscard]] std::size_t lines_per_block(const genesys::ScanPlan& plan) noexcept;
+[[nodiscard]] auto lines_per_block(const genesys::ScanPlan& plan) noexcept -> std::size_t;
 
 /// The model file section of a scan mode, for config::DeviceConfig::resolve(),
 /// e.g. "NegativeToggle/Color/1200" for negative film at 1800 dpi with IR.
 /// Throws std::invalid_argument for an unsupported resolution.
-[[nodiscard]] std::string model_file_mode(const genesys::ScanRequest& request);
+[[nodiscard]] auto model_file_mode(const genesys::ScanRequest& request) -> std::string;
 
 /// Samples per pixel of the lines a plan delivers: 3 (R,G,B) or 4 (R,G,B,IR).
-[[nodiscard]] std::size_t scan_channels(const genesys::ScanPlan& plan) noexcept;
+[[nodiscard]] auto scan_channels(const genesys::ScanPlan& plan) noexcept -> std::size_t;
 
 /// Static scan registers recorded for 600 dpi colour without IR: everything
 /// the Windows driver writes for the scan that ScanPlan::registers() does not
 /// compute (motor enable 0x02 = 0x30, sensor mode 0x04/0x05, motor and
 /// shading control 0x7D..0x81, 0x8A..0x92, 0xAC..0xAF, ...).
-[[nodiscard]] std::vector<genesys::RegisterWrite> scan_static_registers();
+[[nodiscard]] auto scan_static_registers() -> std::vector<genesys::RegisterWrite>;
 
 /// Calibrates and scans. Needs power_on() and a fed-in holder; the motor must
 /// be idle. `setup` and `constants` must come from model_file_mode() of the
@@ -83,9 +83,9 @@ struct ScanReport {
 /// other mode, ProtocolError on
 /// device errors and timeouts, and std::runtime_error if the calibration finds
 /// no light.
-ScanReport scan(genesys::Protocol& protocol, const std::vector<genesys::RegisterWrite>& setup,
-                const CalibrationConstants& constants, const genesys::ScanPlan& plan, const ScanOptions& options,
-                const MotionTiming& timing, const LineSink& sink, const RawSink& raw = {});
+auto scan(genesys::Protocol& protocol, const std::vector<genesys::RegisterWrite>& setup,
+          const CalibrationConstants& constants, const genesys::ScanPlan& plan, const ScanOptions& options,
+          const MotionTiming& timing, const LineSink& sink, const RawSink& raw = {}) -> ScanReport;
 
 /// The same scan with an earlier calibration instead of a new one: the lamp is
 /// switched on and given about two seconds, then the stored AFE settings and
@@ -95,10 +95,10 @@ ScanReport scan(genesys::Protocol& protocol, const std::vector<genesys::Register
 /// Throws std::invalid_argument, before any device access, unless `calibration`
 /// comes from calibrate() or scan() in the plan's resolution, film and IR mode;
 /// otherwise as scan() above. ScanReport::calibration is `calibration`.
-ScanReport scan(genesys::Protocol& protocol, const std::vector<genesys::RegisterWrite>& setup,
-                const CalibrationConstants& constants, const CalibrationResult& calibration,
-                const genesys::ScanPlan& plan, const ScanOptions& options, const MotionTiming& timing,
-                const LineSink& sink, const RawSink& raw = {});
+auto scan(genesys::Protocol& protocol, const std::vector<genesys::RegisterWrite>& setup,
+          const CalibrationConstants& constants, const CalibrationResult& calibration, const genesys::ScanPlan& plan,
+          const ScanOptions& options, const MotionTiming& timing, const LineSink& sink, const RawSink& raw = {})
+    -> ScanReport;
 
 } // namespace scan135::device
 

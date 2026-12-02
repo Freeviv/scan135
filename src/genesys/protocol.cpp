@@ -20,24 +20,24 @@ void check_address(std::uint16_t address)
     }
 }
 
-[[nodiscard]] bool is_high_bank(std::uint16_t address) noexcept
+[[nodiscard]] auto is_high_bank(std::uint16_t address) noexcept -> bool
 {
     return (address & kHighBankFlag) != 0U;
 }
 
-[[nodiscard]] std::uint8_t low_byte(std::uint16_t value) noexcept
+[[nodiscard]] auto low_byte(std::uint16_t value) noexcept -> std::uint8_t
 {
     return static_cast<std::uint8_t>(value & kLowByteMask);
 }
 
-[[nodiscard]] std::uint8_t byte_of(std::uint32_t value, unsigned index) noexcept
+[[nodiscard]] auto byte_of(std::uint32_t value, unsigned index) noexcept -> std::uint8_t
 {
     return static_cast<std::uint8_t>((value >> (8U * index)) & 0xFFU);
 }
 
 }  // namespace
 
-std::array<std::uint8_t, kBulkHeaderSize> make_bulk_header(std::uint32_t address, std::uint32_t length) noexcept
+auto make_bulk_header(std::uint32_t address, std::uint32_t length) noexcept -> std::array<std::uint8_t, kBulkHeaderSize>
 {
     return {
         byte_of(address, 0), byte_of(address, 1), byte_of(address, 2), byte_of(address, 3),
@@ -47,7 +47,7 @@ std::array<std::uint8_t, kBulkHeaderSize> make_bulk_header(std::uint32_t address
 
 Protocol::Protocol(usb::Transport& transport) noexcept : transport_(&transport) {}
 
-bool Protocol::poll_write_ack()
+auto Protocol::poll_write_ack() -> bool
 {
     constexpr std::size_t kAckSize = 1;
     const usb::ControlSetup setup{kRequestTypeIn, request_for_length(kAckSize), kValueGetRegister, kIndexWriteAck};
@@ -72,7 +72,7 @@ void Protocol::acknowledged_write(const usb::ControlSetup& setup, const usb::Byt
                         std::to_string(kMaxWriteAttempts) + " attempts");
 }
 
-std::uint8_t Protocol::read_register(std::uint16_t address)
+auto Protocol::read_register(std::uint16_t address) -> std::uint8_t
 {
     check_address(address);
 
@@ -164,7 +164,7 @@ void Protocol::finish_bulk()
     }
 }
 
-usb::Bytes Protocol::bulk_read(std::size_t length, BulkKind kind)
+auto Protocol::bulk_read(std::size_t length, BulkKind kind) -> usb::Bytes
 {
     if (length > kMaxBulkTransfer) {
         throw std::length_error("bulk_read: length exceeds limit");

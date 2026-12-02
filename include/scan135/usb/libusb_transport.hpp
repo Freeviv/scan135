@@ -32,26 +32,26 @@ public:
 
     /// Opens the first device with the given IDs and claims interface 0.
     /// Throws scan135::UsbError if the device is missing or not accessible.
-    [[nodiscard]] static std::unique_ptr<LibusbTransport> open(
-        std::uint16_t vendor_id, std::uint16_t product_id,
-        std::chrono::milliseconds timeout = kDefaultTimeout);
+    [[nodiscard]] static auto open(std::uint16_t vendor_id, std::uint16_t product_id,
+                                   std::chrono::milliseconds timeout = kDefaultTimeout)
+        -> std::unique_ptr<LibusbTransport>;
 
     /// Use open(); public only so std::make_unique can be used.
     LibusbTransport(PrivateTag tag, std::unique_ptr<Impl> impl) noexcept;
     ~LibusbTransport() override;
 
     LibusbTransport(const LibusbTransport&) = delete;
-    LibusbTransport& operator=(const LibusbTransport&) = delete;
+    auto operator=(const LibusbTransport&) -> LibusbTransport& = delete;
     LibusbTransport(LibusbTransport&&) = delete;
-    LibusbTransport& operator=(LibusbTransport&&) = delete;
+    auto operator=(LibusbTransport&&) -> LibusbTransport& = delete;
 
     void control_out(const ControlSetup& setup, const Bytes& data) override;
-    [[nodiscard]] Bytes control_in(const ControlSetup& setup, std::size_t length) override;
+    [[nodiscard]] auto control_in(const ControlSetup& setup, std::size_t length) -> Bytes override;
     void bulk_out(const Bytes& data) override;
-    [[nodiscard]] Bytes bulk_in(std::size_t length) override;
-    [[nodiscard]] Bytes interrupt_in(std::size_t length, std::chrono::milliseconds timeout) override;
+    [[nodiscard]] auto bulk_in(std::size_t length) -> Bytes override;
+    [[nodiscard]] auto interrupt_in(std::size_t length, std::chrono::milliseconds timeout) -> Bytes override;
 
-    [[nodiscard]] const Endpoints& endpoints() const noexcept;
+    [[nodiscard]] auto endpoints() const noexcept -> const Endpoints&;
 
 private:
     std::unique_ptr<Impl> impl_;

@@ -24,8 +24,8 @@ using ::testing::HasSubstr;
 using ::testing::Not;
 
 /// RGB16 line data: value(pixel, channel, line) for `lines` x `width` pixels.
-usb::Bytes image(std::size_t width, std::size_t lines,
-                 const std::function<std::uint16_t(std::size_t, std::size_t, std::size_t)>& value)
+auto image(std::size_t width, std::size_t lines,
+           const std::function<std::uint16_t(std::size_t, std::size_t, std::size_t)>& value) -> usb::Bytes
 {
     usb::Bytes out;
     out.reserve(width * lines * 6);
@@ -42,7 +42,7 @@ usb::Bytes image(std::size_t width, std::size_t lines,
 }
 
 /// Offset probe line: optical black pixels 0..30 at `black`, the rest lit.
-usb::Bytes probe(std::uint16_t black)
+auto probe(std::uint16_t black) -> usb::Bytes
 {
     return image(512, 1,
                  [black](std::size_t x, std::size_t, std::size_t) { return x < 31 ? black : std::uint16_t{25000}; });
@@ -97,14 +97,14 @@ protected:
         };
     }
 
-    [[nodiscard]] std::string last_lamp_write() const
+    [[nodiscard]] auto last_lamp_write() const -> std::string
     {
         const auto it = std::find_if(scanner.log.rbegin(), scanner.log.rend(),
                                      [](const std::string& l) { return l.rfind("WREG 003=", 0) == 0; });
         return it == scanner.log.rend() ? std::string{} : *it;
     }
 
-    [[nodiscard]] long count(const std::string& line) const
+    [[nodiscard]] auto count(const std::string& line) const -> long
     {
         return std::count(scanner.log.begin(), scanner.log.end(), line);
     }
@@ -251,7 +251,7 @@ protected:
         };
     }
 
-    [[nodiscard]] std::ptrdiff_t position(const std::string& line) const
+    [[nodiscard]] auto position(const std::string& line) const -> std::ptrdiff_t
     {
         return std::find(scanner.log.begin(), scanner.log.end(), line) - scanner.log.begin();
     }
@@ -335,7 +335,7 @@ struct ModeCase {
 /// Values from recording05 (1200 dpi), recording03 (negative 600 dpi),
 /// recording00 (7200 dpi) and the recording02 sweep (2400 dpi with IR),
 /// decoded per read.
-const std::vector<ModeCase>& mode_cases()
+auto mode_cases() -> const std::vector<ModeCase>&
 {
     static const std::vector<ModeCase> cases{
         {"positive_1200",
@@ -375,7 +375,7 @@ const std::vector<ModeCase>& mode_cases()
 }
 
 /// Every line `times` times (toggle reads hold an IR and a visible line per line).
-usb::Bytes repeated_lines(const usb::Bytes& data, std::size_t width, std::size_t times)
+auto repeated_lines(const usb::Bytes& data, std::size_t width, std::size_t times) -> usb::Bytes
 {
     const std::size_t line_bytes = width * 6;
     usb::Bytes out;
@@ -416,7 +416,7 @@ protected:
     }
 
     /// Register state at the start of each read (0x0F = 01), from the log.
-    [[nodiscard]] std::vector<std::map<std::uint16_t, std::uint8_t>> states_at_reads() const
+    [[nodiscard]] auto states_at_reads() const -> std::vector<std::map<std::uint16_t, std::uint8_t>>
     {
         std::vector<std::map<std::uint16_t, std::uint8_t>> states;
         std::map<std::uint16_t, std::uint8_t> state;
@@ -485,7 +485,7 @@ INSTANTIATE_TEST_SUITE_P(RecordedModes, CalibrationModeTest, ::testing::ValuesIn
 
 /// 3600 dpi without IR is not captured: expected values follow the rules all
 /// recorded modes obey (NOTES.md): 2400 dpi IR with 0x28..0x2A + 44 and one exposure.
-const std::vector<ModeCase>& derived_mode_cases()
+auto derived_mode_cases() -> const std::vector<ModeCase>&
 {
     static const std::vector<ModeCase> cases{
         {"positive_3600",

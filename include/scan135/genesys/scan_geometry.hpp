@@ -35,22 +35,22 @@ struct ScanGeometry {
     std::size_t transfer_pixels{};  ///< pixels per transferred line
     std::size_t output_pixels{};    ///< pixels per line after horizontal scaling
 
-    [[nodiscard]] bool needs_horizontal_scaling() const noexcept { return transfer_pixels != output_pixels; }
-    [[nodiscard]] std::size_t transfer_line_bytes() const noexcept { return transfer_pixels * 3 * 2; }
+    [[nodiscard]] auto needs_horizontal_scaling() const noexcept -> bool { return transfer_pixels != output_pixels; }
+    [[nodiscard]] auto transfer_line_bytes() const noexcept -> std::size_t { return transfer_pixels * 3 * 2; }
 
     /// The register writes for this geometry (0x1D, DPISET, STRPIXEL, ENDPIXEL).
     /// Timing registers come from the vendor INI (Speed1/Speed2), the line
     /// count and motor registers from the scan planning.
-    [[nodiscard]] std::vector<RegisterWrite> registers() const;
+    [[nodiscard]] auto registers() const -> std::vector<RegisterWrite>;
 };
 
 /// Resolutions the application offers (600, 1200, 1800, 2400, 3600, 7200 dpi),
 /// all verified on hardware. The scanner INI also has a 300 dpi section, but
 /// the application never uses it.
-[[nodiscard]] bool is_supported_dpi(unsigned dpi) noexcept;
+[[nodiscard]] auto is_supported_dpi(unsigned dpi) noexcept -> bool;
 
 /// Geometry for a resolution; throws std::invalid_argument for unsupported dpi.
-[[nodiscard]] ScanGeometry scan_geometry(unsigned dpi, FilmMode mode);
+[[nodiscard]] auto scan_geometry(unsigned dpi, FilmMode mode) -> ScanGeometry;
 
 }  // namespace scan135::genesys
 

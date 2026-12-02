@@ -26,19 +26,19 @@ public:
     /// registers are big endian: bytes[0] goes to `first`.
     void set_multi(std::uint16_t first, const std::vector<std::uint8_t>& bytes);
 
-    [[nodiscard]] std::optional<std::uint8_t> get(std::uint16_t address) const;
+    [[nodiscard]] auto get(std::uint16_t address) const -> std::optional<std::uint8_t>;
 
     /// Copies all registers of `other` into this set, overriding existing ones.
     void merge(const RegisterSet& other);
 
     /// All registers, sorted by address.
-    [[nodiscard]] std::vector<RegisterWrite> to_writes() const;
+    [[nodiscard]] auto to_writes() const -> std::vector<RegisterWrite>;
 
-    [[nodiscard]] std::size_t size() const noexcept { return values_.size(); }
-    [[nodiscard]] bool empty() const noexcept { return values_.empty(); }
+    [[nodiscard]] auto size() const noexcept -> std::size_t { return values_.size(); }
+    [[nodiscard]] auto empty() const noexcept -> bool { return values_.empty(); }
 
-    friend bool operator==(const RegisterSet& a, const RegisterSet& b) { return a.values_ == b.values_; }
-    friend bool operator!=(const RegisterSet& a, const RegisterSet& b) { return !(a == b); }
+    friend auto operator==(const RegisterSet& a, const RegisterSet& b) -> bool { return a.values_ == b.values_; }
+    friend auto operator!=(const RegisterSet& a, const RegisterSet& b) -> bool { return !(a == b); }
 
 private:
     std::map<std::uint16_t, std::uint8_t> values_;

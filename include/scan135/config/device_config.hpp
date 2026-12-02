@@ -23,11 +23,11 @@ struct AfeWrite {
     std::uint8_t address{};
     std::uint8_t value{};
 
-    friend bool operator==(const AfeWrite& a, const AfeWrite& b) noexcept
+    friend auto operator==(const AfeWrite& a, const AfeWrite& b) noexcept -> bool
     {
         return a.address == b.address && a.value == b.value;
     }
-    friend bool operator!=(const AfeWrite& a, const AfeWrite& b) noexcept { return !(a == b); }
+    friend auto operator!=(const AfeWrite& a, const AfeWrite& b) noexcept -> bool { return !(a == b); }
 };
 
 /// Device view on a model file: resolves settings for a scan mode.
@@ -45,14 +45,14 @@ public:
     /// Throws ConfigError if the device root section is missing or ambiguous.
     DeviceConfig(RegistryIni ini, std::uint16_t vendor_id, std::uint16_t product_id);
 
-    [[nodiscard]] const std::string& root_section() const noexcept { return root_; }
+    [[nodiscard]] auto root_section() const noexcept -> const std::string& { return root_; }
 
     /// `mode_path` uses '\' or '/' as separator, e.g. "Positive/Color/1200".
     /// Throws ConfigError if the mode does not exist.
-    [[nodiscard]] Settings resolve(std::string_view mode_path) const;
+    [[nodiscard]] auto resolve(std::string_view mode_path) const -> Settings;
 
     /// Values of a single sub section without chaining (e.g. "Add-On", "Motor").
-    [[nodiscard]] Settings section(std::string_view relative_path) const;
+    [[nodiscard]] auto section(std::string_view relative_path) const -> Settings;
 
 private:
     void apply_section(const std::vector<std::string>& path, Settings& out,
@@ -68,18 +68,18 @@ private:
 ///   "3b"    = bytes for consecutive registers starting at 0x3b (big endian)
 ///   "32.20" = one byte, written to register 0x32 under mask 0x20 (applied last)
 /// Other keys are ignored. Throws ConfigError on malformed entries.
-[[nodiscard]] genesys::RegisterSet asic_registers(const Settings& settings);
+[[nodiscard]] auto asic_registers(const Settings& settings) -> genesys::RegisterSet;
 
 /// AFE writes from the "@" key ((address, value) pairs); empty if absent.
-[[nodiscard]] std::vector<AfeWrite> afe_writes(const Settings& settings);
+[[nodiscard]] auto afe_writes(const Settings& settings) -> std::vector<AfeWrite>;
 
 /// String value or std::nullopt (also if the value is not a string).
-[[nodiscard]] std::optional<std::string> get_string(const Settings& settings, std::string_view name);
+[[nodiscard]] auto get_string(const Settings& settings, std::string_view name) -> std::optional<std::string>;
 
 /// Parses a comma separated integer list such as "0x10000,0x10000" or "1,-10".
 /// Decimal or 0x-prefixed hex. Throws ConfigError on malformed numbers.
-[[nodiscard]] std::optional<std::vector<std::int64_t>> get_int_list(const Settings& settings,
-                                                                    std::string_view name);
+[[nodiscard]] auto get_int_list(const Settings& settings, std::string_view name)
+    -> std::optional<std::vector<std::int64_t>>;
 
 }  // namespace scan135::config
 

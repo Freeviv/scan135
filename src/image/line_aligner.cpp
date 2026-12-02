@@ -16,12 +16,12 @@ constexpr std::size_t kBlue = 2;
 
 }  // namespace
 
-std::size_t ChannelDelays::max() const noexcept
+auto ChannelDelays::max() const noexcept -> std::size_t
 {
     return std::max({red, green, blue}) + odd_pixels;
 }
 
-ChannelDelays channel_delays(int line_space, unsigned hw_dpi, unsigned scan_dpi)
+auto channel_delays(int line_space, unsigned hw_dpi, unsigned scan_dpi) -> ChannelDelays
 {
     if (hw_dpi == 0 || scan_dpi == 0) {
         throw std::invalid_argument("channel_delays: resolution must not be zero");
@@ -39,7 +39,7 @@ ChannelDelays channel_delays(int line_space, unsigned hw_dpi, unsigned scan_dpi)
     return {0, step, 2 * step};
 }
 
-Line decode_le16(const usb::Bytes& bytes)
+auto decode_le16(const usb::Bytes& bytes) -> Line
 {
     if (bytes.size() % 2 != 0) {
         throw std::invalid_argument("decode_le16: odd byte count");
@@ -59,7 +59,7 @@ LineAligner::LineAligner(std::size_t pixels_per_line, ChannelDelays delays)
     }
 }
 
-std::optional<Line> LineAligner::push(Line raw)
+auto LineAligner::push(Line raw) -> std::optional<Line>
 {
     if (raw.size() != pixels_per_line_ * kChannels) {
         throw std::invalid_argument("LineAligner: expected " + std::to_string(pixels_per_line_ * kChannels) +

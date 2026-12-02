@@ -20,7 +20,7 @@ constexpr std::size_t kMaxDwordDigits = 8;
 constexpr std::size_t kMaxByteDigits = 2;
 constexpr unsigned kHexRadix = 16;
 
-[[nodiscard]] std::string_view trim(std::string_view text) noexcept
+[[nodiscard]] auto trim(std::string_view text) noexcept -> std::string_view
 {
     const auto first = text.find_first_not_of(kWhitespace);
     if (first == std::string_view::npos) {
@@ -30,7 +30,7 @@ constexpr unsigned kHexRadix = 16;
     return text.substr(first, last - first + 1);
 }
 
-[[nodiscard]] char lower(char c) noexcept
+[[nodiscard]] auto lower(char c) noexcept -> char
 {
     if (c >= 'A' && c <= 'Z') {
         return static_cast<char>(c - 'A' + 'a');
@@ -38,13 +38,13 @@ constexpr unsigned kHexRadix = 16;
     return c;
 }
 
-[[nodiscard]] bool iequals(std::string_view a, std::string_view b) noexcept
+[[nodiscard]] auto iequals(std::string_view a, std::string_view b) noexcept -> bool
 {
     return a.size() == b.size() &&
            std::equal(a.cbegin(), a.cend(), b.cbegin(), [](char x, char y) { return lower(x) == lower(y); });
 }
 
-[[nodiscard]] bool istarts_with(std::string_view text, std::string_view prefix) noexcept
+[[nodiscard]] auto istarts_with(std::string_view text, std::string_view prefix) noexcept -> bool
 {
     return text.size() >= prefix.size() && iequals(text.substr(0, prefix.size()), prefix);
 }
@@ -52,7 +52,7 @@ constexpr unsigned kHexRadix = 16;
 /// Parses a registry quoted string at text[0] == '"'. Only \\ and \" escapes
 /// are defined by REGEDIT4; anything else is rejected.
 /// Returns the unescaped string and the index just after the closing quote.
-[[nodiscard]] std::pair<std::string, std::size_t> parse_quoted(std::string_view text, std::size_t line)
+[[nodiscard]] auto parse_quoted(std::string_view text, std::size_t line) -> std::pair<std::string, std::size_t>
 {
     std::string result;
     std::size_t i = 1;
@@ -75,7 +75,7 @@ constexpr unsigned kHexRadix = 16;
     throw ConfigError("unterminated quoted string", line);
 }
 
-[[nodiscard]] std::vector<std::uint8_t> parse_hex_list(std::string_view text, std::size_t line)
+[[nodiscard]] auto parse_hex_list(std::string_view text, std::size_t line) -> std::vector<std::uint8_t>
 {
     std::vector<std::uint8_t> bytes;
     text = trim(text);
@@ -104,7 +104,7 @@ constexpr unsigned kHexRadix = 16;
     return bytes;
 }
 
-[[nodiscard]] std::uint32_t parse_dword(std::string_view text, std::size_t line)
+[[nodiscard]] auto parse_dword(std::string_view text, std::size_t line) -> std::uint32_t
 {
     text = trim(text);
     const auto value = text.size() <= kMaxDwordDigits ? util::parse_unsigned(text, kHexRadix, UINT32_MAX)
@@ -115,12 +115,12 @@ constexpr unsigned kHexRadix = 16;
     return static_cast<std::uint32_t>(*value);
 }
 
-[[nodiscard]] bool is_hex_value(std::string_view value_text) noexcept
+[[nodiscard]] auto is_hex_value(std::string_view value_text) noexcept -> bool
 {
     return istarts_with(value_text, "hex:") || istarts_with(value_text, "hex(");
 }
 
-[[nodiscard]] IniValue parse_value(std::string_view text, std::size_t line)
+[[nodiscard]] auto parse_value(std::string_view text, std::size_t line) -> IniValue
 {
     if (!text.empty() && text.front() == '"') {
         auto [value, end] = parse_quoted(text, line);
@@ -149,7 +149,7 @@ constexpr unsigned kHexRadix = 16;
 
 /// Splits "name=value" (name optionally quoted). Returns the name and the
 /// offset of the value text in `line_text`.
-[[nodiscard]] std::pair<std::string, std::size_t> parse_name(std::string_view line_text, std::size_t line)
+[[nodiscard]] auto parse_name(std::string_view line_text, std::size_t line) -> std::pair<std::string, std::size_t>
 {
     std::string name;
     std::size_t pos = 0;
@@ -182,7 +182,7 @@ class LineReader {
 public:
     explicit LineReader(std::string_view text) noexcept : text_(text) {}
 
-    [[nodiscard]] bool next(std::string_view& line)
+    [[nodiscard]] auto next(std::string_view& line) -> bool
     {
         if (pos_ > text_.size()) {
             return false;
@@ -194,7 +194,7 @@ public:
         return true;
     }
 
-    [[nodiscard]] std::size_t number() const noexcept { return number_; }
+    [[nodiscard]] auto number() const noexcept -> std::size_t { return number_; }
 
 private:
     std::string_view text_;
@@ -204,14 +204,14 @@ private:
 
 }  // namespace
 
-std::string to_lower_ascii(std::string_view text)
+auto to_lower_ascii(std::string_view text) -> std::string
 {
     std::string result(text);
     std::transform(result.begin(), result.end(), result.begin(), lower);
     return result;
 }
 
-const IniValue* IniSection::find(std::string_view name) const
+auto IniSection::find(std::string_view name) const -> const IniValue*
 {
     const auto it = std::find_if(entries_.cbegin(), entries_.cend(),
                                  [name](const IniEntry& e) { return iequals(e.name, name); });
@@ -230,7 +230,7 @@ void IniSection::set(IniEntry entry)
     }
 }
 
-IniSection& RegistryIni::section_for(const std::string& name)
+auto RegistryIni::section_for(const std::string& name) -> IniSection&
 {
     const std::string key = to_lower_ascii(name);
     const auto it = index_.find(key);
@@ -242,13 +242,13 @@ IniSection& RegistryIni::section_for(const std::string& name)
     return sections_.back();
 }
 
-const IniSection* RegistryIni::find_section(std::string_view name) const
+auto RegistryIni::find_section(std::string_view name) const -> const IniSection*
 {
     const auto it = index_.find(to_lower_ascii(name));
     return it == index_.end() ? nullptr : &sections_[it->second];
 }
 
-RegistryIni RegistryIni::parse(std::string_view text)
+auto RegistryIni::parse(std::string_view text) -> RegistryIni
 {
     if (text.size() > kMaxInputSize) {
         throw ConfigError("input exceeds size limit");
@@ -328,7 +328,7 @@ RegistryIni RegistryIni::parse(std::string_view text)
     return ini;
 }
 
-RegistryIni RegistryIni::load(const std::filesystem::path& path)
+auto RegistryIni::load(const std::filesystem::path& path) -> RegistryIni
 {
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) {

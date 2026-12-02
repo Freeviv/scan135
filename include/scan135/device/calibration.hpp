@@ -58,12 +58,12 @@ struct CalibrationConstants {
 
 /// Reads the constants from resolved mode settings (e.g. Positive/Color/600).
 /// Throws ConfigError if a value is missing or malformed.
-[[nodiscard]] CalibrationConstants calibration_constants(const config::Settings& mode);
+[[nodiscard]] auto calibration_constants(const config::Settings& mode) -> CalibrationConstants;
 
 /// Register set written before the first calibration read: the mode's
 /// registers from the model file (low bank) with the values the Windows driver
 /// used instead (0x0B = 0x8C, 0x7E/0x7F = 0x36/0xB0, 0x8A..0x8F = 0).
-[[nodiscard]] std::vector<genesys::RegisterWrite> calibration_setup_registers(const config::Settings& mode);
+[[nodiscard]] auto calibration_setup_registers(const config::Settings& mode) -> std::vector<genesys::RegisterWrite>;
 
 /// Per-channel level summary of a read.
 struct LevelStats {
@@ -92,7 +92,7 @@ struct CalibrationResult {
     LevelStats ir_white;
     LevelStats ir_verification;
 
-    [[nodiscard]] bool infrared() const noexcept { return !ir_shading.empty(); }
+    [[nodiscard]] auto infrared() const noexcept -> bool { return !ir_shading.empty(); }
 };
 
 /// Width of the shading reads at 600 dpi (positive) and their line count; the
@@ -109,9 +109,9 @@ inline constexpr std::size_t kShadingLines = 128;
 /// errors or timeouts (the lamp is switched off
 /// on the way out) and std::runtime_error if the measured data is unusable
 /// (e.g. no light reaches the sensor).
-CalibrationResult calibrate(genesys::Protocol& protocol, const std::vector<genesys::RegisterWrite>& setup,
-                            const CalibrationConstants& constants, const genesys::ScanRequest& mode,
-                            const MotionTiming& timing);
+auto calibrate(genesys::Protocol& protocol, const std::vector<genesys::RegisterWrite>& setup,
+               const CalibrationConstants& constants, const genesys::ScanRequest& mode, const MotionTiming& timing)
+    -> CalibrationResult;
 
 } // namespace scan135::device
 

@@ -34,7 +34,7 @@ constexpr std::uint8_t kGpioEnableHolder = 0x0E; // holder inside
 constexpr unsigned kFastTableFirst = 3;
 constexpr unsigned kFastTableSecond = 4;
 
-constexpr std::uint8_t byte_of(std::uint32_t value, unsigned shift) noexcept
+constexpr auto byte_of(std::uint32_t value, unsigned shift) noexcept -> std::uint8_t
 {
     return static_cast<std::uint8_t>((value >> shift) & 0xFFU);
 }
@@ -47,7 +47,7 @@ void add_steps(std::vector<RegisterWrite>& writes, std::uint32_t steps)
 }
 
 /// The first move after holder insertion: only direction and distance.
-std::vector<RegisterWrite> short_move_setup(std::uint8_t motor, std::uint32_t steps)
+auto short_move_setup(std::uint8_t motor, std::uint32_t steps) -> std::vector<RegisterWrite>
 {
     std::vector<RegisterWrite> writes{{kRegMotorControl, motor}, {0xAE, 0x00}, {0xAF, 0xFF}};
     add_steps(writes, steps);
@@ -57,7 +57,7 @@ std::vector<RegisterWrite> short_move_setup(std::uint8_t motor, std::uint32_t st
 /// Later moves: the Windows driver rewrites its copy of the motor registers.
 /// 0x7E/0x7F are the model file defaults, 0x90..0x92 the value every mode
 /// section of the model file sets.
-std::vector<RegisterWrite> full_move_setup(std::uint8_t motor, std::uint32_t steps)
+auto full_move_setup(std::uint8_t motor, std::uint32_t steps) -> std::vector<RegisterWrite>
 {
     std::vector<RegisterWrite> writes{{0x1C, 0x00}, {kRegMotorControl, motor}};
     add_steps(writes, steps);
@@ -81,7 +81,7 @@ void stop_motor(genesys::Protocol& protocol) noexcept
 }
 
 /// Polls 0x101 until the motor has started (MOTORENB set) and stopped again.
-std::uint8_t wait_for_motor(genesys::Protocol& protocol, const MotionTiming& timing)
+auto wait_for_motor(genesys::Protocol& protocol, const MotionTiming& timing) -> std::uint8_t
 {
     bool started = false;
     std::chrono::milliseconds elapsed{0};
@@ -106,7 +106,8 @@ std::uint8_t wait_for_motor(genesys::Protocol& protocol, const MotionTiming& tim
     }
 }
 
-std::uint8_t move(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup, const MotionTiming& timing)
+auto move(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup, const MotionTiming& timing)
+    -> std::uint8_t
 {
     protocol.write_registers(setup);
     const usb::Bytes table = genesys::slope_table_bytes(genesys::holder_move_slope_table());
@@ -117,7 +118,7 @@ std::uint8_t move(genesys::Protocol& protocol, const std::vector<RegisterWrite>&
 }
 
 /// Throws unless the scanner is powered up and the motor idle. Returns the status.
-std::uint8_t check_ready(genesys::Protocol& protocol)
+auto check_ready(genesys::Protocol& protocol) -> std::uint8_t
 {
     const std::uint8_t status = protocol.read_register(kRegStatus);
     if ((status & kStatusPowerBit) == 0) {
@@ -157,24 +158,24 @@ void clear_gpio_bits(genesys::Protocol& protocol, std::uint8_t bits)
 
 } // namespace
 
-MotionTiming default_motion_timing()
+auto default_motion_timing() -> MotionTiming
 {
     MotionTiming timing;
     timing.sleep = [](std::chrono::milliseconds duration) { std::this_thread::sleep_for(duration); };
     return timing;
 }
 
-bool holder_present(genesys::Protocol& protocol)
+auto holder_present(genesys::Protocol& protocol) -> bool
 {
     return (protocol.read_register(kRegGpioInputs) & kGpioHolderAbsent) == 0;
 }
 
-bool holder_at_entrance(genesys::Protocol& protocol)
+auto holder_at_entrance(genesys::Protocol& protocol) -> bool
 {
     return (protocol.read_register(kRegStatus) & kStatusLoaderSensor) != 0;
 }
 
-HolderReport feed_holder(genesys::Protocol& protocol, const MotionTiming& timing)
+auto feed_holder(genesys::Protocol& protocol, const MotionTiming& timing) -> HolderReport
 {
     // As the Windows driver: status before and after the settle delay, never 0x31
     // (it only reports the holder once it is fully inside).
@@ -197,7 +198,7 @@ HolderReport feed_holder(genesys::Protocol& protocol, const MotionTiming& timing
     return report;
 }
 
-HolderReport wait_for_holder_home(genesys::Protocol& protocol, const MotionTiming& timing)
+auto wait_for_holder_home(genesys::Protocol& protocol, const MotionTiming& timing) -> HolderReport
 {
     for (std::chrono::milliseconds elapsed{0};; elapsed += timing.poll_interval) {
         const std::uint8_t status = protocol.read_register(kRegStatus);
@@ -216,7 +217,7 @@ HolderReport wait_for_holder_home(genesys::Protocol& protocol, const MotionTimin
     }
 }
 
-HolderReport eject_holder(genesys::Protocol& protocol, const MotionTiming& timing)
+auto eject_holder(genesys::Protocol& protocol, const MotionTiming& timing) -> HolderReport
 {
     require_holder_inside(protocol);
     static_cast<void>(protocol.read_register(kRegDataPending));

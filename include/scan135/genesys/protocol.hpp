@@ -61,11 +61,11 @@ struct RegisterWrite {
     std::uint16_t address{};
     std::uint8_t value{};
 
-    friend bool operator==(const RegisterWrite& a, const RegisterWrite& b) noexcept
+    friend auto operator==(const RegisterWrite& a, const RegisterWrite& b) noexcept -> bool
     {
         return a.address == b.address && a.value == b.value;
     }
-    friend bool operator!=(const RegisterWrite& a, const RegisterWrite& b) noexcept { return !(a == b); }
+    friend auto operator!=(const RegisterWrite& a, const RegisterWrite& b) noexcept -> bool { return !(a == b); }
 };
 
 /// wIndex of the bulk header (wValue 0x82).
@@ -76,21 +76,21 @@ enum class BulkKind : std::uint8_t {
 };
 
 /// usbscan.sys rule: one byte -> REQUEST_REGISTER, otherwise REQUEST_BUFFER.
-[[nodiscard]] constexpr std::uint8_t request_for_length(std::size_t length) noexcept
+[[nodiscard]] constexpr auto request_for_length(std::size_t length) noexcept -> std::uint8_t
 {
     return length > 1 ? kRequestBuffer : kRequestRegister;
 }
 
 /// Rounds `length` up to a multiple of kBulkPacketSize (bulk OUT padding).
-[[nodiscard]] constexpr std::size_t padded_bulk_length(std::size_t length) noexcept
+[[nodiscard]] constexpr auto padded_bulk_length(std::size_t length) noexcept -> std::size_t
 {
     return (length + kBulkPacketSize - 1) / kBulkPacketSize * kBulkPacketSize;
 }
 
 /// 8 byte header announcing a bulk transfer:
 /// {AHB address (uint32 LE), length (uint32 LE)}.
-[[nodiscard]] std::array<std::uint8_t, kBulkHeaderSize> make_bulk_header(std::uint32_t address,
-                                                                         std::uint32_t length) noexcept;
+[[nodiscard]] auto make_bulk_header(std::uint32_t address, std::uint32_t length) noexcept
+    -> std::array<std::uint8_t, kBulkHeaderSize>;
 
 /// Register and bulk access to a GL12x ASIC over a Transport.
 ///
@@ -104,7 +104,7 @@ public:
     explicit Protocol(usb::Transport& transport) noexcept;
 
     /// Reads one register (0x000-0x1FF).
-    [[nodiscard]] std::uint8_t read_register(std::uint16_t address);
+    [[nodiscard]] auto read_register(std::uint16_t address) -> std::uint8_t;
 
     void write_register(std::uint16_t address, std::uint8_t value);
 
@@ -122,7 +122,7 @@ public:
 
     /// Reads `length` bytes from the image FIFO: one bulk header, then the data
     /// in bulk_in() calls of at most max_bulk_chunk() bytes.
-    [[nodiscard]] usb::Bytes bulk_read(std::size_t length, BulkKind kind = BulkKind::Read);
+    [[nodiscard]] auto bulk_read(std::size_t length, BulkKind kind = BulkKind::Read) -> usb::Bytes;
 
     /// Writes `data` to AHB memory at `address` (slope tables, shading). The
     /// header carries the real length; the data is zero-padded to a multiple
@@ -132,12 +132,12 @@ public:
     /// Maximum bytes per bulk_in()/bulk_out() call; a non-zero multiple of
     /// kBulkPacketSize (so only the last piece of a read can be short).
     void set_max_bulk_chunk(std::size_t bytes);
-    [[nodiscard]] std::size_t max_bulk_chunk() const noexcept { return max_bulk_chunk_; }
+    [[nodiscard]] auto max_bulk_chunk() const noexcept -> std::size_t { return max_bulk_chunk_; }
 
 private:
     /// Control OUT followed by the write acknowledge handshake.
     void acknowledged_write(const usb::ControlSetup& setup, const usb::Bytes& data);
-    [[nodiscard]] bool poll_write_ack();
+    [[nodiscard]] auto poll_write_ack() -> bool;
     void send_bulk_header(BulkKind kind, std::uint32_t address, std::size_t length);
     void finish_bulk();
 

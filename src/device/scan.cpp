@@ -51,7 +51,7 @@ class LineAssembler {
 public:
     explicit LineAssembler(const genesys::ScanPlan& plan) : impl_(make(plan)) {}
 
-    [[nodiscard]] std::optional<image::Line> push(image::Line raw)
+    [[nodiscard]] auto push(image::Line raw) -> std::optional<image::Line>
     {
         return std::visit([&raw](auto& impl) { return impl.push(std::move(raw)); }, impl_);
     }
@@ -59,7 +59,7 @@ public:
 private:
     using Impl = std::variant<image::LineAligner, image::ToggleAssembler>;
 
-    static Impl make(const genesys::ScanPlan& plan)
+    static auto make(const genesys::ScanPlan& plan) -> Impl
     {
         const std::size_t pixels = plan.geometry.transfer_pixels;
         if (plan.request.infrared) {
@@ -82,9 +82,9 @@ void upload_slope_tables(genesys::Protocol& protocol, const genesys::ScanPlan& p
     }
 }
 
-std::pair<std::size_t, std::size_t> read_image(genesys::Protocol& protocol, const genesys::ScanPlan& plan,
-                                               const ScanOptions& options, const MotionTiming& timing,
-                                               const LineSink& sink, const RawSink& raw)
+auto read_image(genesys::Protocol& protocol, const genesys::ScanPlan& plan, const ScanOptions& options,
+                const MotionTiming& timing, const LineSink& sink, const RawSink& raw)
+    -> std::pair<std::size_t, std::size_t>
 {
     const std::size_t pixels = plan.geometry.transfer_pixels;
     const std::size_t line_bytes = plan.geometry.transfer_line_bytes();
@@ -126,12 +126,12 @@ std::pair<std::size_t, std::size_t> read_image(genesys::Protocol& protocol, cons
 
 } // namespace
 
-std::size_t scan_channels(const genesys::ScanPlan& plan) noexcept
+auto scan_channels(const genesys::ScanPlan& plan) noexcept -> std::size_t
 {
     return plan.request.infrared ? image::kChannelsWithIr : image::kChannels;
 }
 
-std::size_t lines_per_block(const genesys::ScanPlan& plan) noexcept
+auto lines_per_block(const genesys::ScanPlan& plan) noexcept -> std::size_t
 {
     const std::size_t lines = std::max<std::size_t>(1, kBlockBytes / plan.geometry.transfer_line_bytes());
     if (plan.request.infrared) {
@@ -140,7 +140,7 @@ std::size_t lines_per_block(const genesys::ScanPlan& plan) noexcept
     return lines;
 }
 
-std::string model_file_mode(const genesys::ScanRequest& request)
+auto model_file_mode(const genesys::ScanRequest& request) -> std::string
 {
     std::string path = request.film == genesys::FilmMode::Negative ? "Negative" : "Positive";
     if (request.infrared) {
@@ -166,7 +166,7 @@ std::string model_file_mode(const genesys::ScanRequest& request)
     }
 }
 
-std::vector<RegisterWrite> scan_static_registers()
+auto scan_static_registers() -> std::vector<RegisterWrite>
 {
     return {{0x01, 0x22}, {0x04, 0x42}, {0x05, 0x40}, {0xA6, 0x00}, {0xA7, 0x00}, {0xA8, 0x00}, {0xA9, 0x00},
             {0x7D, 0x00}, {0x7E, 0x36}, {0x7F, 0xB0}, {0x80, 0x00}, {0x81, 0x23}, {0x1C, 0x00}, {0x02, 0x30},
@@ -174,7 +174,7 @@ std::vector<RegisterWrite> scan_static_registers()
             {0x91, 0x2A}, {0x92, 0xF8}, {0xAE, 0x00}, {0xAF, 0xFF}, {0xAC, 0x00}, {0xAD, 0x01}, {0x0D, 0x07}};
 }
 
-ScanOptions scan_options(const config::Settings& mode)
+auto scan_options(const config::Settings& mode) -> ScanOptions
 {
     ScanOptions options;
     const auto mirror = config::get_int_list(mode, "horizontalmirror");
@@ -191,9 +191,9 @@ namespace {
 
 /// The scan after the argument checks; `calibrate` brings the scanner into the
 /// calibrated state (measuring, or from a stored calibration) and returns it.
-ScanReport run_scan(genesys::Protocol& protocol, const genesys::ScanPlan& plan, const ScanOptions& options,
-                    const MotionTiming& timing, const LineSink& sink, const RawSink& raw,
-                    const std::function<CalibrationResult()>& calibrate)
+auto run_scan(genesys::Protocol& protocol, const genesys::ScanPlan& plan, const ScanOptions& options,
+              const MotionTiming& timing, const LineSink& sink, const RawSink& raw,
+              const std::function<CalibrationResult()>& calibrate) -> ScanReport
 {
     if (!sink) {
         throw std::invalid_argument("scan: no line sink");
@@ -261,9 +261,9 @@ ScanReport run_scan(genesys::Protocol& protocol, const genesys::ScanPlan& plan, 
 
 } // namespace
 
-ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
-                const CalibrationConstants& constants, const genesys::ScanPlan& plan, const ScanOptions& options,
-                const MotionTiming& timing, const LineSink& sink, const RawSink& raw)
+auto scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup, const CalibrationConstants& constants,
+          const genesys::ScanPlan& plan, const ScanOptions& options, const MotionTiming& timing, const LineSink& sink,
+          const RawSink& raw) -> ScanReport
 {
     check_plan(plan, constants);
     return run_scan(protocol, plan, options, timing, sink, raw, [&] {
@@ -271,10 +271,9 @@ ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& s
     });
 }
 
-ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
-                const CalibrationConstants& constants, const CalibrationResult& calibration,
-                const genesys::ScanPlan& plan, const ScanOptions& options, const MotionTiming& timing,
-                const LineSink& sink, const RawSink& raw)
+auto scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup, const CalibrationConstants& constants,
+          const CalibrationResult& calibration, const genesys::ScanPlan& plan, const ScanOptions& options,
+          const MotionTiming& timing, const LineSink& sink, const RawSink& raw) -> ScanReport
 {
     check_plan(plan, constants);
     detail::check_calibration(constants, calibration, plan.request); // before any device access

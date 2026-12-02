@@ -36,19 +36,19 @@ public:
 
     // Polymorphic base: suppress copy and move (CppCoreGuidelines C.67).
     Transport(const Transport&) = delete;
-    Transport& operator=(const Transport&) = delete;
+    auto operator=(const Transport&) -> Transport& = delete;
     Transport(Transport&&) = delete;
-    Transport& operator=(Transport&&) = delete;
+    auto operator=(Transport&&) -> Transport& = delete;
 
     virtual void control_out(const ControlSetup& setup, const Bytes& data) = 0;
-    [[nodiscard]] virtual Bytes control_in(const ControlSetup& setup, std::size_t length) = 0;
+    [[nodiscard]] virtual auto control_in(const ControlSetup& setup, std::size_t length) -> Bytes = 0;
 
     virtual void bulk_out(const Bytes& data) = 0;
-    [[nodiscard]] virtual Bytes bulk_in(std::size_t length) = 0;
+    [[nodiscard]] virtual auto bulk_in(std::size_t length) -> Bytes = 0;
 
     /// Waits for data on the interrupt endpoint (button events).
     /// Returns an empty buffer on timeout.
-    [[nodiscard]] virtual Bytes interrupt_in(std::size_t length, std::chrono::milliseconds timeout) = 0;
+    [[nodiscard]] virtual auto interrupt_in(std::size_t length, std::chrono::milliseconds timeout) -> Bytes = 0;
 };
 
 }  // namespace scan135::usb

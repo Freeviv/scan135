@@ -13,7 +13,7 @@ namespace scan135::device::detail {
 /// Values of 0x3A, 0x36, 0x33, 0x32 (in that order) before a session.
 using GpioSnapshot = std::array<std::uint8_t, 4>;
 
-[[nodiscard]] GpioSnapshot save_gpio_state(genesys::Protocol& protocol);
+[[nodiscard]] auto save_gpio_state(genesys::Protocol& protocol) -> GpioSnapshot;
 
 /// Lamp off, shutter bit cleared, GPIO restored, and with `idle_clocks` the
 /// clocks idle (0x8C = 0x0D). Pass false while the holder still travels home
@@ -27,10 +27,9 @@ void idle_clocks(genesys::Protocol& protocol);
 /// the final shading table is uploaded, the AFE holds the scan offsets.
 /// Throws std::invalid_argument for an unsupported mode or constants of the
 /// other exposure mode.
-[[nodiscard]] CalibrationResult run_calibration(genesys::Protocol& protocol,
-                                                const std::vector<genesys::RegisterWrite>& setup,
-                                                const CalibrationConstants& constants, const genesys::ScanRequest& mode,
-                                                const MotionTiming& timing);
+[[nodiscard]] auto run_calibration(genesys::Protocol& protocol, const std::vector<genesys::RegisterWrite>& setup,
+                                   const CalibrationConstants& constants, const genesys::ScanRequest& mode,
+                                   const MotionTiming& timing) -> CalibrationResult;
 
 /// Throws std::invalid_argument unless `calibration` was made for the
 /// resolution, film and IR setting of `mode` and its shading tables fit.

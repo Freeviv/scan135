@@ -21,7 +21,7 @@ constexpr double kHolePitchMm = 7.0;
 constexpr double kHoleHalfWidthMm = 1.0;
 constexpr double kBrightFraction = 0.5;  // of the reference level above the holder
 
-[[nodiscard]] std::size_t mm_to_px(double mm, unsigned dpi) noexcept
+[[nodiscard]] auto mm_to_px(double mm, unsigned dpi) noexcept -> std::size_t
 {
     return static_cast<std::size_t>(std::lround(mm * dpi / kMmPerInch));
 }
@@ -34,7 +34,7 @@ public:
     }
 
     /// Mean green over lines [y0, y1] and pixels [x0, x1] (inclusive, clamped).
-    [[nodiscard]] double mean(std::size_t y0, std::size_t y1, std::size_t x0, std::size_t x1) const
+    [[nodiscard]] auto mean(std::size_t y0, std::size_t y1, std::size_t x0, std::size_t x1) const -> double
     {
         y1 = std::min(y1, lines_->size() - 1);
         x1 = std::min(x1, pixels_ - 1);
@@ -58,7 +58,8 @@ private:
 
 }  // namespace
 
-HolderCode read_holder_code(const std::vector<Line>& lines, std::size_t pixels, std::size_t channels, unsigned dpi)
+auto read_holder_code(const std::vector<Line>& lines, std::size_t pixels, std::size_t channels, unsigned dpi)
+    -> HolderCode
 {
     if (pixels == 0 || dpi == 0 || (channels != kChannels && channels != kChannels + 1)) {
         throw std::invalid_argument("read_holder_code: invalid pixels, channels or dpi");
@@ -105,7 +106,7 @@ HolderCode read_holder_code(const std::vector<Line>& lines, std::size_t pixels, 
     return code;
 }
 
-HolderType classify_holder(const HolderCode& code) noexcept
+auto classify_holder(const HolderCode& code) noexcept -> HolderType
 {
     if (!code.holder_found) {
         return HolderType::Unknown;

@@ -30,13 +30,13 @@ void append_big_endian(std::vector<RegisterWrite>& out, std::uint16_t first, std
 
 }  // namespace
 
-bool is_supported_dpi(unsigned dpi) noexcept
+auto is_supported_dpi(unsigned dpi) noexcept -> bool
 {
     return std::any_of(kSupportedDpi.cbegin(), kSupportedDpi.cend(),
                        [dpi](unsigned supported) { return supported == dpi; });
 }
 
-ScanGeometry scan_geometry(unsigned dpi, FilmMode mode)
+auto scan_geometry(unsigned dpi, FilmMode mode) -> ScanGeometry
 {
     if (!is_supported_dpi(dpi)) {
         throw std::invalid_argument("unsupported resolution: " + std::to_string(dpi) + " dpi");
@@ -59,7 +59,7 @@ ScanGeometry scan_geometry(unsigned dpi, FilmMode mode)
     return g;
 }
 
-std::vector<RegisterWrite> ScanGeometry::registers() const
+auto ScanGeometry::registers() const -> std::vector<RegisterWrite>
 {
     std::vector<RegisterWrite> out;
     out.push_back({kRegStaggered, static_cast<std::uint8_t>(staggered ? 1 : 0)});

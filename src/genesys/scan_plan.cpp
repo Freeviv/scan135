@@ -114,7 +114,7 @@ void append_big_endian(std::vector<RegisterWrite>& out, std::uint16_t first, std
     }
 }
 
-[[nodiscard]] std::uint8_t lookup_reg_0x2b(unsigned dpi, bool infrared)
+[[nodiscard]] auto lookup_reg_0x2b(unsigned dpi, bool infrared) -> std::uint8_t
 {
     const auto* it = std::find_if(kReg2b.cbegin(), kReg2b.cend(), [&](const Reg2bEntry& e) {
         return e.dpi == dpi && e.infrared == infrared;
@@ -128,19 +128,19 @@ void append_big_endian(std::vector<RegisterWrite>& out, std::uint16_t first, std
 
 }  // namespace
 
-std::uint32_t line_length(unsigned dpi, bool infrared, std::size_t pixels) noexcept
+auto line_length(unsigned dpi, bool infrared, std::size_t pixels) noexcept -> std::uint32_t
 {
     // Binned modes (<= 1800 dpi) count a quarter, full-resolution modes half a unit per pixel.
     const auto divisor = dpi > kMaxBinnedDpi ? kFullPixelDivisor : kBinnedPixelDivisor;
     return kLineLengthBase + (infrared ? 0U : kLineLengthNoIr) + static_cast<std::uint32_t>(pixels / divisor);
 }
 
-unsigned line_time(unsigned dpi) noexcept
+auto line_time(unsigned dpi) noexcept -> unsigned
 {
     return dpi == kHwDpi ? kLineTime * kStaggeredLineTimeFactor : kLineTime;
 }
 
-std::uint16_t scan_step_period(unsigned dpi, unsigned exposures)
+auto scan_step_period(unsigned dpi, unsigned exposures) -> std::uint16_t
 {
     if (!is_supported_dpi(dpi) || exposures == 0 || exposures > 2) {
         throw std::invalid_argument("scan_step_period: unsupported resolution or exposure count");
@@ -150,7 +150,7 @@ std::uint16_t scan_step_period(unsigned dpi, unsigned exposures)
     return static_cast<std::uint16_t>(period);  // max 56000 at 7200 dpi with IR
 }
 
-SlopeTable scan_slope_table(std::uint16_t plateau)
+auto scan_slope_table(std::uint16_t plateau) -> SlopeTable
 {
     if (plateau < kMinPlateau) {
         throw std::invalid_argument("scan_slope_table: plateau below the captured ramp");
@@ -163,24 +163,24 @@ SlopeTable scan_slope_table(std::uint16_t plateau)
     return table;
 }
 
-std::size_t acceleration_entries(const SlopeTable& table) noexcept
+auto acceleration_entries(const SlopeTable& table) noexcept -> std::size_t
 {
     const std::uint16_t plateau = table.back();
     const auto* first = std::find(table.cbegin(), table.cend(), plateau);
     return static_cast<std::size_t>(first - table.cbegin()) + 1;
 }
 
-const SlopeTable& fast_move_slope_table() noexcept
+auto fast_move_slope_table() noexcept -> const SlopeTable&
 {
     return kFastMoveTable;
 }
 
-const SlopeTable& holder_move_slope_table() noexcept
+auto holder_move_slope_table() noexcept -> const SlopeTable&
 {
     return kHolderMoveTable;
 }
 
-usb::Bytes slope_table_bytes(const SlopeTable& table)
+auto slope_table_bytes(const SlopeTable& table) -> usb::Bytes
 {
     usb::Bytes out;
     out.reserve(table.size() * 2);
@@ -191,7 +191,7 @@ usb::Bytes slope_table_bytes(const SlopeTable& table)
     return out;
 }
 
-ScanPlan plan_scan(const ScanRequest& request)
+auto plan_scan(const ScanRequest& request) -> ScanPlan
 {
     ScanPlan plan;
     plan.request = request;
@@ -217,7 +217,7 @@ ScanPlan plan_scan(const ScanRequest& request)
     return plan;
 }
 
-std::vector<RegisterWrite> ScanPlan::registers() const
+auto ScanPlan::registers() const -> std::vector<RegisterWrite>
 {
     std::vector<RegisterWrite> out = geometry.registers();
     append_big_endian(out, 0x25, lincnt, 3);

@@ -29,7 +29,7 @@ class UsbError : public Error {
 public:
     UsbError(const std::string& message, int code) : Error(message), code_(code) {}
 
-    [[nodiscard]] int code() const noexcept { return code_; }
+    [[nodiscard]] auto code() const noexcept -> int { return code_; }
 
 private:
     int code_;
@@ -44,7 +44,7 @@ public:
     }
 
     /// 1-based line number of the offending input, 0 if not applicable.
-    [[nodiscard]] std::size_t line() const noexcept { return line_; }
+    [[nodiscard]] auto line() const noexcept -> std::size_t { return line_; }
 
 private:
     std::size_t line_;

@@ -53,7 +53,7 @@ public:
         }
     }
 
-    usb::Bytes control_in(const usb::ControlSetup& setup, std::size_t /*length*/) override
+    auto control_in(const usb::ControlSetup& setup, std::size_t /*length*/) -> usb::Bytes override
     {
         if ((setup.value & 0xFFU) == genesys::kValueGetRegister && setup.index == genesys::kIndexWriteAck) {
             return {genesys::kWriteAckReady};
@@ -87,7 +87,7 @@ public:
     }
     /// Serves bulk_responses one after the other as a byte stream (a response
     /// may span several bulk_in() calls); logs one line per call.
-    usb::Bytes bulk_in(std::size_t length) override
+    auto bulk_in(std::size_t length) -> usb::Bytes override
     {
         log.push_back("BULK IN len=" + std::to_string(length));
         if (bulk_responses.empty()) {
@@ -109,7 +109,7 @@ public:
     std::size_t bulk_offset{0};
     /// Each interrupt_in() call takes the next entry; an empty entry or an
     /// empty queue is a timeout. The requested timeouts are recorded.
-    usb::Bytes interrupt_in(std::size_t /*length*/, std::chrono::milliseconds timeout) override
+    auto interrupt_in(std::size_t /*length*/, std::chrono::milliseconds timeout) -> usb::Bytes override
     {
         interrupt_timeouts.push_back(timeout);
         if (interrupts.empty()) {

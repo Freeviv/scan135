@@ -177,7 +177,7 @@ constexpr milliseconds kLampSettle{30};
 constexpr milliseconds kReuseLampSettle{2000};
 constexpr milliseconds kDataTimeout{5000};
 
-std::vector<RegisterWrite> parse_block(std::string_view text)
+auto parse_block(std::string_view text) -> std::vector<RegisterWrite>
 {
     std::vector<RegisterWrite> writes;
     for (std::size_t pos = 0; pos < text.size();) {
@@ -217,7 +217,7 @@ void write_afe_offsets(genesys::Protocol& protocol, const std::array<int, calib:
     }
 }
 
-std::array<int, calib::kChannels> all_channels(int value)
+auto all_channels(int value) -> std::array<int, calib::kChannels>
 {
     return {value, value, value};
 }
@@ -240,9 +240,9 @@ void wait_until(genesys::Protocol& protocol, std::uint16_t address, std::uint8_t
 /// One acquisition: [segment registers], [the read's block], start, wait for
 /// data, read, stop. The caller writes the AFE values before. Like the Windows
 /// driver, repeated probe reads only change the AFE (empty block, no segments).
-std::vector<std::uint16_t> acquire(genesys::Protocol& protocol, const std::vector<RegisterWrite>& segments,
-                                   const std::vector<RegisterWrite>& block, std::size_t bytes, bool shading,
-                                   const MotionTiming& timing)
+auto acquire(genesys::Protocol& protocol, const std::vector<RegisterWrite>& segments,
+             const std::vector<RegisterWrite>& block, std::size_t bytes, bool shading, const MotionTiming& timing)
+    -> std::vector<std::uint16_t>
 {
     if (!segments.empty()) {
         protocol.write_registers(segments);
@@ -264,7 +264,7 @@ std::vector<std::uint16_t> acquire(genesys::Protocol& protocol, const std::vecto
     return calib::decode_samples(data);
 }
 
-LevelStats level_stats(const std::vector<std::uint16_t>& per_entry, bool lit_only)
+auto level_stats(const std::vector<std::uint16_t>& per_entry, bool lit_only) -> LevelStats
 {
     LevelStats stats;
     for (std::size_t c = 0; c < calib::kChannels; ++c) {
@@ -291,7 +291,7 @@ LevelStats level_stats(const std::vector<std::uint16_t>& per_entry, bool lit_onl
     return stats;
 }
 
-std::int64_t first_value(const config::Settings& mode, std::string_view name, std::size_t count)
+auto first_value(const config::Settings& mode, std::string_view name, std::size_t count) -> std::int64_t
 {
     const auto values = config::get_int_list(mode, name);
     if (!values || values->size() < count) {
@@ -306,7 +306,7 @@ constexpr std::array<std::uint16_t, 4> kGpioRegisters{0x3A, 0x36, 0x33, 0x32};
 using GpioSnapshot = detail::GpioSnapshot;
 static_assert(kGpioRegisters.size() == std::tuple_size_v<GpioSnapshot>);
 
-GpioSnapshot save_gpio(genesys::Protocol& protocol)
+auto save_gpio(genesys::Protocol& protocol) -> GpioSnapshot
 {
     GpioSnapshot saved{};
     for (std::size_t i = 0; i < kGpioRegisters.size(); ++i) {
@@ -342,7 +342,7 @@ void finish(genesys::Protocol& protocol, const GpioSnapshot& gpio, bool idle_clo
 
 /// `block` with the values of the given registers replaced. Every register
 /// must occur in the block (catches template mistakes).
-std::vector<RegisterWrite> with_values(std::string_view block, const std::vector<RegisterWrite>& values)
+auto with_values(std::string_view block, const std::vector<RegisterWrite>& values) -> std::vector<RegisterWrite>
 {
     std::vector<RegisterWrite> writes = parse_block(block);
     for (const auto& value : values) {
@@ -377,7 +377,7 @@ struct ModeBlocks {
 };
 
 /// Line count, line length and 0x2B of a read.
-std::vector<RegisterWrite> line_values(std::uint32_t lines, std::uint32_t length, std::uint8_t reg_0x2b)
+auto line_values(std::uint32_t lines, std::uint32_t length, std::uint8_t reg_0x2b) -> std::vector<RegisterWrite>
 {
     std::vector<RegisterWrite> values;
     append_big_endian(values, 0x25, lines, 3);
@@ -386,7 +386,7 @@ std::vector<RegisterWrite> line_values(std::uint32_t lines, std::uint32_t length
     return values;
 }
 
-ModeBlocks mode_blocks(const genesys::ScanRequest& mode)
+auto mode_blocks(const genesys::ScanRequest& mode) -> ModeBlocks
 {
     const auto* entry = std::find_if(kShadingReadValues.begin(), kShadingReadValues.end(),
                                      [&mode](const ShadingReadValues& v) { return v.dpi == mode.dpi; });
@@ -453,7 +453,7 @@ void upload_shading(genesys::Protocol& protocol, const ShadingTables& tables)
     protocol.ahb_write(kSecondShadingAddress, calib::shading_table_bytes(tables.visible));
 }
 
-ShadingTables halved(const ShadingTables& tables)
+auto halved(const ShadingTables& tables) -> ShadingTables
 {
     ShadingTables half = tables;
     for (auto* table : {&half.visible, &half.ir}) {
@@ -464,8 +464,8 @@ ShadingTables halved(const ShadingTables& tables)
     return half;
 }
 
-CalibrationResult run(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
-                      const CalibrationConstants& k, const ModeBlocks& blocks, const MotionTiming& timing)
+auto run(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup, const CalibrationConstants& k,
+         const ModeBlocks& blocks, const MotionTiming& timing) -> CalibrationResult
 {
     CalibrationResult result;
     const bool toggle = k.ir_pixel_gain.has_value();
@@ -641,7 +641,7 @@ void apply(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
     timing.sleep(kReuseLampSettle);
 }
 
-ModeBlocks checked_blocks(const CalibrationConstants& constants, const genesys::ScanRequest& mode)
+auto checked_blocks(const CalibrationConstants& constants, const genesys::ScanRequest& mode) -> ModeBlocks
 {
     if (constants.ir_pixel_gain.has_value() != mode.infrared) {
         throw std::invalid_argument(mode.infrared ? "calibration: IR needs the constants of a toggle mode"
@@ -654,7 +654,7 @@ ModeBlocks checked_blocks(const CalibrationConstants& constants, const genesys::
 
 namespace detail {
 
-GpioSnapshot save_gpio_state(genesys::Protocol& protocol)
+auto save_gpio_state(genesys::Protocol& protocol) -> GpioSnapshot
 {
     return save_gpio(protocol);
 }
@@ -669,9 +669,9 @@ void idle_clocks(genesys::Protocol& protocol)
     write_idle_clocks(protocol);
 }
 
-CalibrationResult run_calibration(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
-                                  const CalibrationConstants& constants, const genesys::ScanRequest& mode,
-                                  const MotionTiming& timing)
+auto run_calibration(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
+                     const CalibrationConstants& constants, const genesys::ScanRequest& mode,
+                     const MotionTiming& timing) -> CalibrationResult
 {
     CalibrationResult result = run(protocol, setup, constants, checked_blocks(constants, mode), timing);
     result.mode = mode;
@@ -711,7 +711,7 @@ void wait_for(genesys::Protocol& protocol, std::uint16_t address, std::uint8_t m
 
 } // namespace detail
 
-CalibrationConstants calibration_constants(const config::Settings& mode)
+auto calibration_constants(const config::Settings& mode) -> CalibrationConstants
 {
     CalibrationConstants k;
     const auto black = config::get_int_list(mode, "opticalblack");
@@ -751,7 +751,7 @@ CalibrationConstants calibration_constants(const config::Settings& mode)
     return k;
 }
 
-std::vector<RegisterWrite> calibration_setup_registers(const config::Settings& mode)
+auto calibration_setup_registers(const config::Settings& mode) -> std::vector<RegisterWrite>
 {
     genesys::RegisterSet registers = config::asic_registers(mode);
     registers.set(0x0B, 0x8C);
@@ -769,9 +769,9 @@ std::vector<RegisterWrite> calibration_setup_registers(const config::Settings& m
     return writes;
 }
 
-CalibrationResult calibrate(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
-                            const CalibrationConstants& constants, const genesys::ScanRequest& mode,
-                            const MotionTiming& timing)
+auto calibrate(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
+               const CalibrationConstants& constants, const genesys::ScanRequest& mode, const MotionTiming& timing)
+    -> CalibrationResult
 {
     const ModeBlocks blocks = checked_blocks(constants, mode); // before touching the device
     const std::uint8_t status = protocol.read_register(kRegStatus);

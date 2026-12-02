@@ -7,7 +7,7 @@
 
 namespace scan135::image {
 
-Line downscale_line(const Line& in, std::size_t in_pixels, std::size_t out_pixels, std::size_t channels)
+auto downscale_line(const Line& in, std::size_t in_pixels, std::size_t out_pixels, std::size_t channels) -> Line
 {
     if (channels == 0 || in_pixels == 0 || out_pixels == 0 || out_pixels > in_pixels) {
         throw std::invalid_argument("downscale_line: need 0 < out_pixels <= in_pixels and channels > 0");

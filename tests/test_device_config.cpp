@@ -42,7 +42,7 @@ constexpr const char* kModel = R"(REGEDIT4
 "MinDPI"="300,300,300,100"
 )";
 
-DeviceConfig make_config(const char* text = kModel)
+auto make_config(const char* text = kModel) -> DeviceConfig
 {
     return {RegistryIni::parse(text), kVid, kPid};
 }

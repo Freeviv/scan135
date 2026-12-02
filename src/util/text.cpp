@@ -12,7 +12,7 @@ constexpr unsigned kHex = 16;
 
 }  // namespace
 
-std::optional<unsigned> hex_digit_value(char c) noexcept
+auto hex_digit_value(char c) noexcept -> std::optional<unsigned>
 {
     if (c >= '0' && c <= '9') {
         return static_cast<unsigned>(c - '0');
@@ -26,7 +26,7 @@ std::optional<unsigned> hex_digit_value(char c) noexcept
     return std::nullopt;
 }
 
-std::optional<std::uint64_t> parse_unsigned(std::string_view digits, unsigned base, std::uint64_t max) noexcept
+auto parse_unsigned(std::string_view digits, unsigned base, std::uint64_t max) noexcept -> std::optional<std::uint64_t>
 {
     if (digits.empty() || (base != kDecimal && base != kHex)) {
         return std::nullopt;
@@ -46,7 +46,7 @@ std::optional<std::uint64_t> parse_unsigned(std::string_view digits, unsigned ba
     return value;
 }
 
-std::optional<std::int64_t> parse_integer(std::string_view text) noexcept
+auto parse_integer(std::string_view text) noexcept -> std::optional<std::int64_t>
 {
     bool negative = false;
     if (!text.empty() && text.front() == '-') {
@@ -67,7 +67,7 @@ std::optional<std::int64_t> parse_integer(std::string_view text) noexcept
     return negative ? -value : value;
 }
 
-std::string to_hex(std::uint64_t value, std::size_t width)
+auto to_hex(std::uint64_t value, std::size_t width) -> std::string
 {
     constexpr std::string_view kDigits = "0123456789abcdef";
     std::string reversed(1, kDigits[value % kHex]);

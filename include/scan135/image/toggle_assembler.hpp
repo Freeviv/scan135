@@ -28,12 +28,12 @@ public:
     /// Feeds the next raw stream line (pixels_per_line * 3 samples). Returns a
     /// line of pixels_per_line * 4 samples (R, G, B, IR) once both exposures of
     /// a scene line are complete.
-    [[nodiscard]] std::optional<Line> push(Line raw);
+    [[nodiscard]] auto push(Line raw) -> std::optional<Line>;
 
     /// Drops all buffered lines; the next pushed line is treated as IR again.
     void reset() noexcept;
 
-    [[nodiscard]] std::size_t pixels_per_line() const noexcept { return pixels_per_line_; }
+    [[nodiscard]] auto pixels_per_line() const noexcept -> std::size_t { return pixels_per_line_; }
 
 private:
     std::size_t pixels_per_line_;

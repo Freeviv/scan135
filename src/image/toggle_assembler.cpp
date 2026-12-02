@@ -9,7 +9,7 @@ ToggleAssembler::ToggleAssembler(std::size_t pixels_per_line, ChannelDelays dela
 {
 }
 
-std::optional<Line> ToggleAssembler::push(Line raw)
+auto ToggleAssembler::push(Line raw) -> std::optional<Line>
 {
     const bool is_ir = next_is_ir_;
     next_is_ir_ = !next_is_ir_;

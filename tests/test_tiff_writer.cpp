@@ -65,14 +65,14 @@ public:
         }
     }
 
-    [[nodiscard]] bool big() const { return big_; }
-    [[nodiscard]] const std::vector<std::uint64_t>& tag(std::uint16_t t) const { return tags_.at(t); }
-    [[nodiscard]] std::uint16_t type(std::uint16_t t) const { return types_.at(t); }
-    [[nodiscard]] bool has(std::uint16_t t) const { return tags_.count(t) != 0; }
-    [[nodiscard]] const std::string& text(std::uint16_t t) const { return text_.at(t); }
+    [[nodiscard]] auto big() const -> bool { return big_; }
+    [[nodiscard]] auto tag(std::uint16_t t) const -> const std::vector<std::uint64_t>& { return tags_.at(t); }
+    [[nodiscard]] auto type(std::uint16_t t) const -> std::uint16_t { return types_.at(t); }
+    [[nodiscard]] auto has(std::uint16_t t) const -> bool { return tags_.count(t) != 0; }
+    [[nodiscard]] auto text(std::uint16_t t) const -> const std::string& { return text_.at(t); }
 
     /// All samples, decoded.
-    [[nodiscard]] std::vector<std::uint16_t> samples() const
+    [[nodiscard]] auto samples() const -> std::vector<std::uint16_t>
     {
         const std::uint64_t width = tag(256).at(0);
         const std::uint64_t height = tag(257).at(0);
@@ -118,7 +118,7 @@ public:
     }
 
 private:
-    static unsigned type_size(std::uint16_t type)
+    static auto type_size(std::uint16_t type) -> unsigned
     {
         switch (type) {
         case 2: return 1;
@@ -130,7 +130,7 @@ private:
         default: throw std::runtime_error("unknown type");
         }
     }
-    [[nodiscard]] std::uint64_t get(std::uint64_t at, unsigned bytes) const
+    [[nodiscard]] auto get(std::uint64_t at, unsigned bytes) const -> std::uint64_t
     {
         if (at + bytes > file_.size()) {
             throw std::runtime_error("read past the end");
@@ -150,7 +150,7 @@ private:
 };
 
 /// A deterministic test pattern: ramps plus wrap-around neighbours for the predictor.
-std::vector<std::uint16_t> pattern_line(std::uint32_t width, std::uint16_t channels, std::uint32_t y)
+auto pattern_line(std::uint32_t width, std::uint16_t channels, std::uint32_t y) -> std::vector<std::uint16_t>
 {
     std::vector<std::uint16_t> line;
     for (std::uint32_t x = 0; x < width; ++x) {
@@ -169,7 +169,7 @@ struct Written {
     bool big;
 };
 
-Written write_pattern(const TiffFormat& format, const std::string& prefix = {})
+auto write_pattern(const TiffFormat& format, const std::string& prefix = {}) -> Written
 {
     std::ostringstream out;
     out << prefix;
@@ -184,7 +184,7 @@ Written write_pattern(const TiffFormat& format, const std::string& prefix = {})
     return {out.str().substr(prefix.size()), all, writer.rows_per_strip(), writer.big_tiff()};
 }
 
-TiffFormat small(std::uint16_t channels, TiffCompression compression)
+auto small(std::uint16_t channels, TiffCompression compression) -> TiffFormat
 {
     TiffFormat f;
     f.width = 7;
@@ -347,7 +347,7 @@ public:
     explicit FullDisk(std::streamsize limit) : limit_(limit) {}
 
 protected:
-    std::streamsize xsputn(const char* s, std::streamsize n) override
+    auto xsputn(const char* s, std::streamsize n) -> std::streamsize override
     {
         const auto at = static_cast<std::streamsize>(pptr() - pbase()); // NOLINT(*-pointer-arithmetic)
         if (at + n > limit_) {

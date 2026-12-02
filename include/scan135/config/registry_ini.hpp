@@ -33,11 +33,11 @@ class IniSection {
 public:
     explicit IniSection(std::string name) : name_(std::move(name)) {}
 
-    [[nodiscard]] const std::string& name() const noexcept { return name_; }
-    [[nodiscard]] const std::vector<IniEntry>& entries() const noexcept { return entries_; }
+    [[nodiscard]] auto name() const noexcept -> const std::string& { return name_; }
+    [[nodiscard]] auto entries() const noexcept -> const std::vector<IniEntry>& { return entries_; }
 
     /// Case-insensitive lookup; nullptr if not present.
-    [[nodiscard]] const IniValue* find(std::string_view name) const;
+    [[nodiscard]] auto find(std::string_view name) const -> const IniValue*;
 
     /// Adds an entry; an existing entry with the same name is replaced.
     void set(IniEntry entry);
@@ -52,24 +52,24 @@ public:
     static constexpr std::size_t kMaxInputSize = std::size_t{4} * 1024U * 1024U;
     static constexpr std::size_t kMaxLogicalLineLength = std::size_t{256} * 1024U;
 
-    [[nodiscard]] static RegistryIni parse(std::string_view text);
-    [[nodiscard]] static RegistryIni load(const std::filesystem::path& path);
+    [[nodiscard]] static auto parse(std::string_view text) -> RegistryIni;
+    [[nodiscard]] static auto load(const std::filesystem::path& path) -> RegistryIni;
 
     /// Case-insensitive lookup by full section name; nullptr if not present.
-    [[nodiscard]] const IniSection* find_section(std::string_view name) const;
+    [[nodiscard]] auto find_section(std::string_view name) const -> const IniSection*;
 
     /// Sections in file order.
-    [[nodiscard]] const std::vector<IniSection>& sections() const noexcept { return sections_; }
+    [[nodiscard]] auto sections() const noexcept -> const std::vector<IniSection>& { return sections_; }
 
 private:
-    IniSection& section_for(const std::string& name);
+    auto section_for(const std::string& name) -> IniSection&;
 
     std::vector<IniSection> sections_;
     std::unordered_map<std::string, std::size_t> index_;  // lower-case name -> position
 };
 
 /// ASCII lower-case copy (registry names are ASCII).
-[[nodiscard]] std::string to_lower_ascii(std::string_view text);
+[[nodiscard]] auto to_lower_ascii(std::string_view text) -> std::string;
 
 }  // namespace scan135::config
 

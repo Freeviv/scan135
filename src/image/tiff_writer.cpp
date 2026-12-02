@@ -64,7 +64,7 @@ struct Entry {
     std::vector<std::uint8_t> data; ///< little-endian values
 };
 
-Entry shorts(std::uint16_t tag, const std::vector<std::uint16_t>& values)
+auto shorts(std::uint16_t tag, const std::vector<std::uint16_t>& values) -> Entry
 {
     Entry e{tag, kShort, values.size(), {}};
     for (const auto v : values) {
@@ -73,7 +73,7 @@ Entry shorts(std::uint16_t tag, const std::vector<std::uint16_t>& values)
     return e;
 }
 
-Entry longs(std::uint16_t tag, const std::vector<std::uint64_t>& values, bool long8)
+auto longs(std::uint16_t tag, const std::vector<std::uint64_t>& values, bool long8) -> Entry
 {
     Entry e{tag, long8 ? kLong8 : kLong, values.size(), {}};
     for (const auto v : values) {
@@ -82,7 +82,7 @@ Entry longs(std::uint16_t tag, const std::vector<std::uint64_t>& values, bool lo
     return e;
 }
 
-Entry rational(std::uint16_t tag, std::uint32_t numerator)
+auto rational(std::uint16_t tag, std::uint32_t numerator) -> Entry
 {
     Entry e{tag, kRational, 1, {}};
     put_le(e.data, numerator, 4);
@@ -90,21 +90,21 @@ Entry rational(std::uint16_t tag, std::uint32_t numerator)
     return e;
 }
 
-Entry ascii(std::uint16_t tag, const std::string& text)
+auto ascii(std::uint16_t tag, const std::string& text) -> Entry
 {
     Entry e{tag, kAscii, text.size() + 1, {text.begin(), text.end()}};
     e.data.push_back(0);
     return e;
 }
 
-[[nodiscard]] std::uint64_t line_bytes(const TiffFormat& f) noexcept
+[[nodiscard]] auto line_bytes(const TiffFormat& f) noexcept -> std::uint64_t
 {
     return std::uint64_t{f.width} * f.channels * 2U;
 }
 
 } // namespace
 
-std::uint32_t tiff_rows_per_strip(std::size_t line_bytes) noexcept
+auto tiff_rows_per_strip(std::size_t line_bytes) noexcept -> std::uint32_t
 {
     if (line_bytes == 0 || line_bytes >= kStripTarget) {
         return 1;
@@ -112,7 +112,7 @@ std::uint32_t tiff_rows_per_strip(std::size_t line_bytes) noexcept
     return static_cast<std::uint32_t>(kStripTarget / line_bytes);
 }
 
-bool tiff_needs_big_tiff(const TiffFormat& format) noexcept
+auto tiff_needs_big_tiff(const TiffFormat& format) noexcept -> bool
 {
     const std::uint64_t line = line_bytes(format);
     if (line == 0 || format.height == 0) {
@@ -321,7 +321,7 @@ void TiffWriter::write_bytes(const std::vector<std::uint8_t>& bytes)
     }
 }
 
-std::uint64_t TiffWriter::position() const
+auto TiffWriter::position() const -> std::uint64_t
 {
     return static_cast<std::uint64_t>(std::streamoff{out_->tellp()} - start_);
 }

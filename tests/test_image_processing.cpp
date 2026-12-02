@@ -141,14 +141,15 @@ constexpr std::size_t kPixels = 864;
 constexpr Sample kWhite = 0xFFFF;
 constexpr Sample kDark = 0x0300;
 
-std::size_t px(double mm)
+auto px(double mm) -> std::size_t
 {
     return static_cast<std::size_t>(std::lround(mm * kDpi / 25.4));
 }
 
 /// A synthetic 600 dpi scan of a holder head with the measured geometry:
 /// bright above line `top`, dark holder below, open holes as given.
-std::vector<Line> holder_scan(std::size_t top, std::array<bool, kHolderCodeHoles> holes, std::size_t channels = 3)
+auto holder_scan(std::size_t top, std::array<bool, kHolderCodeHoles> holes, std::size_t channels = 3)
+    -> std::vector<Line>
 {
     std::vector<Line> lines(400, Line(kPixels * channels, kDark));
     for (std::size_t y = 0; y < top; ++y) {

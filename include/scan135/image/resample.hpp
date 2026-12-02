@@ -13,8 +13,8 @@ namespace scan135::image {
 ///
 /// `channels` samples per pixel; `in.size()` must be in_pixels * channels.
 /// Requires 0 < out_pixels <= in_pixels, else std::invalid_argument.
-[[nodiscard]] Line downscale_line(const Line& in, std::size_t in_pixels, std::size_t out_pixels,
-                                  std::size_t channels);
+[[nodiscard]] auto downscale_line(const Line& in, std::size_t in_pixels, std::size_t out_pixels, std::size_t channels)
+    -> Line;
 
 }  // namespace scan135::image
 

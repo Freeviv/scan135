@@ -28,26 +28,27 @@ struct DeviceEvent {
     std::uint8_t code{};
 };
 
-[[nodiscard]] DeviceEvent decode_event(std::uint8_t code) noexcept;
-[[nodiscard]] std::string_view to_string(Event event) noexcept;
+[[nodiscard]] auto decode_event(std::uint8_t code) noexcept -> DeviceEvent;
+[[nodiscard]] auto to_string(Event event) noexcept -> std::string_view;
 
 /// Length of one interrupt wait; long waits are split into slices of this.
 inline constexpr std::chrono::milliseconds kEventSlice{250};
 
 /// Waits up to `timeout` for the next event; std::nullopt on timeout.
 /// Empty transfers are ignored, a transfer with several bytes yields its first.
-[[nodiscard]] std::optional<DeviceEvent> wait_for_event(usb::Transport& transport, std::chrono::milliseconds timeout);
+[[nodiscard]] auto wait_for_event(usb::Transport& transport, std::chrono::milliseconds timeout)
+    -> std::optional<DeviceEvent>;
 
 /// Discards events that are already queued (e.g. from before the program
 /// started; the scanner keeps an insertion event until the host reads it).
 /// Each read waits 50 ms, longer than the endpoint's 16 ms polling interval.
 /// Returns how many were discarded.
-std::size_t drain_events(usb::Transport& transport);
+auto drain_events(usb::Transport& transport) -> std::size_t;
 
 /// Waits up to `timeout` for a holder insertion. Other events are passed to
 /// `on_other` (if set) and otherwise ignored. Returns false on timeout.
-[[nodiscard]] bool wait_for_holder_insertion(usb::Transport& transport, std::chrono::milliseconds timeout,
-                                             const std::function<void(const DeviceEvent&)>& on_other = {});
+[[nodiscard]] auto wait_for_holder_insertion(usb::Transport& transport, std::chrono::milliseconds timeout,
+                                             const std::function<void(const DeviceEvent&)>& on_other = {}) -> bool;
 
 } // namespace scan135::device
 

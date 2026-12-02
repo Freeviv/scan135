@@ -61,7 +61,7 @@ struct PowerOnPlan {
 /// Builds the plan from the settings of the device root section
 /// (DeviceConfig::resolve("")). Throws ConfigError if the root section has no
 /// register table or no AFE values.
-[[nodiscard]] PowerOnPlan make_power_on_plan(const config::Settings& root, const PowerOnOptions& options = {});
+[[nodiscard]] auto make_power_on_plan(const config::Settings& root, const PowerOnOptions& options = {}) -> PowerOnPlan;
 
 /// Values read during the sequence, for diagnostics.
 struct PowerOnReport {
@@ -81,7 +81,7 @@ struct PowerOnReport {
 /// Left out on purpose: the SPI flash reads (stored calibration; the flash is
 /// empty on the recorded unit) and two reads of unknown purpose
 /// (wValue 0x8A/wIndex 0x26FE, wValue 0x8E/wIndex 0x00).
-PowerOnReport power_on(genesys::Protocol& protocol, const PowerOnPlan& plan);
+auto power_on(genesys::Protocol& protocol, const PowerOnPlan& plan) -> PowerOnReport;
 
 } // namespace scan135::device
 

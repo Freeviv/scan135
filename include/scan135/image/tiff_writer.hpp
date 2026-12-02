@@ -53,14 +53,14 @@ public:
     /// no reader will open it.
     void finish();
 
-    [[nodiscard]] bool big_tiff() const noexcept { return big_; }
-    [[nodiscard]] std::uint32_t rows_per_strip() const noexcept { return rows_per_strip_; }
-    [[nodiscard]] std::uint32_t lines_written() const noexcept { return lines_; }
+    [[nodiscard]] auto big_tiff() const noexcept -> bool { return big_; }
+    [[nodiscard]] auto rows_per_strip() const noexcept -> std::uint32_t { return rows_per_strip_; }
+    [[nodiscard]] auto lines_written() const noexcept -> std::uint32_t { return lines_; }
 
 private:
     void flush_strip();
     void write_bytes(const std::vector<std::uint8_t>& bytes);
-    [[nodiscard]] std::uint64_t position() const;
+    [[nodiscard]] auto position() const -> std::uint64_t;
 
     std::ostream* out_; // never null
     TiffFormat format_;
@@ -76,11 +76,11 @@ private:
 };
 
 /// Rows per strip for a line of `line_bytes`: as many as fit into 512 KiB, at least 1.
-[[nodiscard]] std::uint32_t tiff_rows_per_strip(std::size_t line_bytes) noexcept;
+[[nodiscard]] auto tiff_rows_per_strip(std::size_t line_bytes) noexcept -> std::uint32_t;
 
 /// True if a file with these properties could pass 4 GiB as classic TIFF
 /// (uncompressed size plus the worst deflate growth and the IFD).
-[[nodiscard]] bool tiff_needs_big_tiff(const TiffFormat& format) noexcept;
+[[nodiscard]] auto tiff_needs_big_tiff(const TiffFormat& format) noexcept -> bool;
 
 } // namespace scan135::image
 

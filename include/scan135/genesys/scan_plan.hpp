@@ -21,35 +21,35 @@ using SlopeTable = std::array<std::uint16_t, kSlopeTableEntries>;
 
 /// AHB address of motor slope table n (0..4). The scan uses tables 0..2, the
 /// fast moves (holder feed/eject, moves around a scan) tables 3 and 4.
-[[nodiscard]] constexpr std::uint32_t slope_table_address(unsigned table) noexcept
+[[nodiscard]] constexpr auto slope_table_address(unsigned table) noexcept -> std::uint32_t
 {
     return kAhbImageBuffer + (0x4000U * table);
 }
 
 /// Line time in motor clock units per exposure: 7000, doubled at 7200 dpi.
-[[nodiscard]] unsigned line_time(unsigned dpi) noexcept;
+[[nodiscard]] auto line_time(unsigned dpi) noexcept -> unsigned;
 
 /// Step period of the motor while scanning ("plateau" of the slope table):
 /// floor(line_time * exposures * dpi / 3600), 3600 = motor steps per inch.
-[[nodiscard]] std::uint16_t scan_step_period(unsigned dpi, unsigned exposures);
+[[nodiscard]] auto scan_step_period(unsigned dpi, unsigned exposures) -> std::uint16_t;
 
 /// Scan slope table: the captured acceleration ramp, clipped at `plateau` and
 /// filled with it. Throws std::invalid_argument below the fastest captured
 /// plateau (1166, 600 dpi without IR).
-[[nodiscard]] SlopeTable scan_slope_table(std::uint16_t plateau);
+[[nodiscard]] auto scan_slope_table(std::uint16_t plateau) -> SlopeTable;
 
 /// Number of entries up to and including the first plateau entry (regs
 /// 0xA4/0xA5 and 0xAA/0xAB).
-[[nodiscard]] std::size_t acceleration_entries(const SlopeTable& table) noexcept;
+[[nodiscard]] auto acceleration_entries(const SlopeTable& table) noexcept -> std::size_t;
 
 /// Slope table of the fast moves around a scan, captured, ends at 751.
-[[nodiscard]] const SlopeTable& fast_move_slope_table() noexcept;
+[[nodiscard]] auto fast_move_slope_table() noexcept -> const SlopeTable&;
 
 /// Slope table of the holder feed and eject moves, captured, ends at 800.
-[[nodiscard]] const SlopeTable& holder_move_slope_table() noexcept;
+[[nodiscard]] auto holder_move_slope_table() noexcept -> const SlopeTable&;
 
 /// A slope table as uploaded with Protocol::ahb_write (u16 little endian).
-[[nodiscard]] usb::Bytes slope_table_bytes(const SlopeTable& table);
+[[nodiscard]] auto slope_table_bytes(const SlopeTable& table) -> usb::Bytes;
 
 struct ScanRequest {
     unsigned dpi{600};
@@ -70,24 +70,27 @@ struct ScanPlan {
     SlopeTable slope{};            ///< for slope tables 0..2
     std::size_t acceleration{};    ///< regs 0xA4/0xA5, 0xAA/0xAB
 
-    [[nodiscard]] std::size_t stream_bytes() const noexcept { return stream_lines * geometry.transfer_line_bytes(); }
+    [[nodiscard]] auto stream_bytes() const noexcept -> std::size_t
+    {
+        return stream_lines * geometry.transfer_line_bytes();
+    }
 
     /// All computed registers of the final scan, in the order the Windows
     /// driver writes them where known: geometry, LINCNT, 0x28..0x2B, FEEDL
     /// (0x3D..0x3F = 1, the scan starts where the holder is), acceleration
     /// counts and the 0xD0..0xF8 exposure segment table.
-    [[nodiscard]] std::vector<RegisterWrite> registers() const;
+    [[nodiscard]] auto registers() const -> std::vector<RegisterWrite>;
 };
 
 /// Regs 0x28..0x2A for a read of `pixels` transferred pixels in a scan mode:
 /// 10807 + 44 without IR + pixels / 4 up to 1800 dpi (binned) or / 2 above.
 /// The calibration reads use it too, with their own widths (NOTES.md).
-[[nodiscard]] std::uint32_t line_length(unsigned dpi, bool infrared, std::size_t pixels) noexcept;
+[[nodiscard]] auto line_length(unsigned dpi, bool infrared, std::size_t pixels) noexcept -> std::uint32_t;
 
 /// Plans a scan. Throws std::invalid_argument for an unsupported resolution,
 /// zero lines or more lines than the holder area (AreaPage: 10 inches).
 /// Reg 0x2B at 3600 dpi without IR is assumed (2400 dpi value), not captured.
-[[nodiscard]] ScanPlan plan_scan(const ScanRequest& request);
+[[nodiscard]] auto plan_scan(const ScanRequest& request) -> ScanPlan;
 
 }  // namespace scan135::genesys
 

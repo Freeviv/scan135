@@ -24,8 +24,8 @@ using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 using ::testing::Not;
 
-usb::Bytes image(std::size_t width, std::size_t lines,
-                 const std::function<std::uint16_t(std::size_t, std::size_t, std::size_t)>& value)
+auto image(std::size_t width, std::size_t lines,
+           const std::function<std::uint16_t(std::size_t, std::size_t, std::size_t)>& value) -> usb::Bytes
 {
     usb::Bytes out;
     out.reserve(width * lines * 6);
@@ -41,7 +41,7 @@ usb::Bytes image(std::size_t width, std::size_t lines,
     return out;
 }
 
-usb::Bytes probe(std::uint16_t black)
+auto probe(std::uint16_t black) -> usb::Bytes
 {
     return image(512, 1,
                  [black](std::size_t x, std::size_t, std::size_t) { return x < 31 ? black : std::uint16_t{25000}; });
@@ -111,7 +111,7 @@ protected:
         }
     }
 
-    [[nodiscard]] std::string last_lamp_write() const
+    [[nodiscard]] auto last_lamp_write() const -> std::string
     {
         const auto it = std::find_if(scanner.log.rbegin(), scanner.log.rend(),
                                      [](const std::string& l) { return l.rfind("WREG 003=", 0) == 0; });
@@ -265,7 +265,7 @@ TEST_F(ScanTest, HolderNotReturningIsAnError)
 }
 
 /// Every line twice: toggle reads hold an IR and a visible line per line.
-usb::Bytes doubled(const usb::Bytes& data, std::size_t width)
+auto doubled(const usb::Bytes& data, std::size_t width) -> usb::Bytes
 {
     const std::size_t line_bytes = width * 6;
     usb::Bytes out;

@@ -36,13 +36,13 @@ class ForwardingTransport : public usb::Transport {
 public:
     explicit ForwardingTransport(FakeScanner& fake) : fake_(&fake) {}
     void control_out(const usb::ControlSetup& setup, const usb::Bytes& data) override { fake_->control_out(setup, data); }
-    usb::Bytes control_in(const usb::ControlSetup& setup, std::size_t length) override
+    auto control_in(const usb::ControlSetup& setup, std::size_t length) -> usb::Bytes override
     {
         return fake_->control_in(setup, length);
     }
     void bulk_out(const usb::Bytes& data) override { fake_->bulk_out(data); }
-    usb::Bytes bulk_in(std::size_t length) override { return fake_->bulk_in(length); }
-    usb::Bytes interrupt_in(std::size_t length, milliseconds timeout) override
+    auto bulk_in(std::size_t length) -> usb::Bytes override { return fake_->bulk_in(length); }
+    auto interrupt_in(std::size_t length, milliseconds timeout) -> usb::Bytes override
     {
         return fake_->interrupt_in(length, timeout);
     }
@@ -87,12 +87,12 @@ protected:
         fake.reads[device::kRegStatus] = {kInitialisedIdle};
     }
 
-    [[nodiscard]] std::function<void(LoadPrompt)> record_prompts()
+    [[nodiscard]] auto record_prompts() -> std::function<void(LoadPrompt)>
     {
         return [this](LoadPrompt p) { prompts.push_back(p); };
     }
 
-    [[nodiscard]] bool fed() const // the holder slope tables go up before a feed
+    [[nodiscard]] auto fed() const -> bool // the holder slope tables go up before a feed
     {
         return std::find(fake.log.begin(), fake.log.end(), "BULKHDR idx=0001 addr=1000c000 len=512") != fake.log.end();
     }

@@ -26,7 +26,7 @@ namespace {
 
 using namespace std::chrono_literals;
 
-int run(const std::string& model_file, const std::string& out_path, unsigned dpi)
+auto run(const std::string& model_file, const std::string& out_path, unsigned dpi) -> int
 {
     using scan135::Scanner;
 
@@ -75,7 +75,7 @@ int run(const std::string& model_file, const std::string& out_path, unsigned dpi
 
 } // namespace
 
-int main(int argc, char* argv[])
+auto main(int argc, char* argv[]) -> int
 {
     try {
         const std::vector<std::string> args(argv + 1, argv + argc); // NOLINT(*-pointer-arithmetic)

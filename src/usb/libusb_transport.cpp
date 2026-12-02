@@ -67,16 +67,16 @@ public:
     ~InterfaceClaim() { static_cast<void>(libusb_release_interface(handle_, interface_number_)); }
 
     InterfaceClaim(const InterfaceClaim&) = delete;
-    InterfaceClaim& operator=(const InterfaceClaim&) = delete;
+    auto operator=(const InterfaceClaim&) -> InterfaceClaim& = delete;
     InterfaceClaim(InterfaceClaim&&) = delete;
-    InterfaceClaim& operator=(InterfaceClaim&&) = delete;
+    auto operator=(InterfaceClaim&&) -> InterfaceClaim& = delete;
 
 private:
     libusb_device_handle* handle_;
     int interface_number_;
 };
 
-[[nodiscard]] unsigned int to_timeout(std::chrono::milliseconds timeout)
+[[nodiscard]] auto to_timeout(std::chrono::milliseconds timeout) -> unsigned int
 {
     if (timeout.count() < 0 || timeout.count() > std::numeric_limits<unsigned int>::max()) {
         throw std::invalid_argument("USB timeout out of range");
@@ -84,7 +84,7 @@ private:
     return static_cast<unsigned int>(timeout.count());
 }
 
-[[nodiscard]] int to_int_length(std::size_t length)
+[[nodiscard]] auto to_int_length(std::size_t length) -> int
 {
     if (length > static_cast<std::size_t>(INT_MAX)) {
         throw std::length_error("USB transfer too large");
@@ -92,7 +92,7 @@ private:
     return static_cast<int>(length);
 }
 
-[[nodiscard]] std::uint16_t to_control_length(std::size_t length)
+[[nodiscard]] auto to_control_length(std::size_t length) -> std::uint16_t
 {
     if (length > std::numeric_limits<std::uint16_t>::max()) {
         throw std::length_error("control transfer too large");
@@ -100,15 +100,14 @@ private:
     return static_cast<std::uint16_t>(length);
 }
 
-[[nodiscard]] std::string device_name(std::uint16_t vendor_id, std::uint16_t product_id)
+[[nodiscard]] auto device_name(std::uint16_t vendor_id, std::uint16_t product_id) -> std::string
 {
     return util::to_hex(vendor_id, 4) + ":" + util::to_hex(product_id, 4);
 }
 
 /// Bounds-checked access to a C array handed out by libusb (the only place
 /// where we index raw C arrays).
-template <typename T>
-[[nodiscard]] const T& c_array_at(const T* array, std::size_t index, std::int64_t size)
+template <typename T> [[nodiscard]] auto c_array_at(const T* array, std::size_t index, std::int64_t size) -> const T&
 {
     if (array == nullptr || size < 0 || index >= static_cast<std::size_t>(size)) {
         throw ProtocolError("USB descriptor index out of range");
@@ -116,7 +115,7 @@ template <typename T>
     return array[index];  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): checked above
 }
 
-[[nodiscard]] Endpoints discover_endpoints(libusb_device* device)
+[[nodiscard]] auto discover_endpoints(libusb_device* device) -> Endpoints
 {
     libusb_config_descriptor* raw = nullptr;
     check(libusb_get_active_config_descriptor(device, &raw), "libusb_get_active_config_descriptor");
@@ -151,7 +150,7 @@ template <typename T>
     return endpoints;
 }
 
-[[nodiscard]] HandlePtr open_device(libusb_context* context, std::uint16_t vendor_id, std::uint16_t product_id)
+[[nodiscard]] auto open_device(libusb_context* context, std::uint16_t vendor_id, std::uint16_t product_id) -> HandlePtr
 {
     libusb_device** raw_list = nullptr;
     const ssize_t count = libusb_get_device_list(context, &raw_list);
@@ -186,8 +185,8 @@ struct LibusbTransport::Impl {
     unsigned int timeout_ms{};
 };
 
-std::unique_ptr<LibusbTransport> LibusbTransport::open(std::uint16_t vendor_id, std::uint16_t product_id,
-                                                       std::chrono::milliseconds timeout)
+auto LibusbTransport::open(std::uint16_t vendor_id, std::uint16_t product_id, std::chrono::milliseconds timeout)
+    -> std::unique_ptr<LibusbTransport>
 {
     auto impl = std::make_unique<Impl>();
     impl->timeout_ms = to_timeout(timeout);
@@ -217,7 +216,7 @@ LibusbTransport::LibusbTransport(PrivateTag /*tag*/, std::unique_ptr<Impl> impl)
 
 LibusbTransport::~LibusbTransport() = default;
 
-const Endpoints& LibusbTransport::endpoints() const noexcept
+auto LibusbTransport::endpoints() const noexcept -> const Endpoints&
 {
     return impl_->endpoints;
 }
@@ -238,7 +237,7 @@ void LibusbTransport::control_out(const ControlSetup& setup, const Bytes& data)
     }
 }
 
-Bytes LibusbTransport::control_in(const ControlSetup& setup, std::size_t length)
+auto LibusbTransport::control_in(const ControlSetup& setup, std::size_t length) -> Bytes
 {
     if ((setup.request_type & kDirectionIn) == 0U) {
         throw std::invalid_argument("control_in with OUT request type");
@@ -264,7 +263,7 @@ void LibusbTransport::bulk_out(const Bytes& data)
     }
 }
 
-Bytes LibusbTransport::bulk_in(std::size_t length)
+auto LibusbTransport::bulk_in(std::size_t length) -> Bytes
 {
     Bytes buffer(length);
     int transferred = 0;
@@ -275,7 +274,7 @@ Bytes LibusbTransport::bulk_in(std::size_t length)
     return buffer;
 }
 
-Bytes LibusbTransport::interrupt_in(std::size_t length, std::chrono::milliseconds timeout)
+auto LibusbTransport::interrupt_in(std::size_t length, std::chrono::milliseconds timeout) -> Bytes
 {
     if (!impl_->endpoints.interrupt_in) {
         throw ProtocolError("device has no interrupt endpoint");

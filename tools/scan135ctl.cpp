@@ -88,12 +88,12 @@ void print_usage()
                  "  scan135ctl eject\n";
 }
 
-std::string hex(unsigned value, std::size_t width)
+auto hex(unsigned value, std::size_t width) -> std::string
 {
     return "0x" + scan135::util::to_hex(value, width);
 }
 
-std::uint16_t parse_register_address(std::string_view text)
+auto parse_register_address(std::string_view text) -> std::uint16_t
 {
     if (text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
         text.remove_prefix(2);
@@ -105,7 +105,7 @@ std::uint16_t parse_register_address(std::string_view text)
     return static_cast<std::uint16_t>(*value);
 }
 
-int cmd_probe()
+auto cmd_probe() -> int
 {
     const auto transport =
         scan135::usb::LibusbTransport::open(scan135::kPlustekVendorId, scan135::kOpticFilm135iProductId);
@@ -117,7 +117,7 @@ int cmd_probe()
     return kExitOk;
 }
 
-int cmd_read_register(std::string_view address_text)
+auto cmd_read_register(std::string_view address_text) -> int
 {
     const std::uint16_t address = parse_register_address(address_text);
     const auto transport =
@@ -127,7 +127,7 @@ int cmd_read_register(std::string_view address_text)
     return kExitOk;
 }
 
-int cmd_dump_config(const std::string& ini_path, std::string_view mode)
+auto cmd_dump_config(const std::string& ini_path, std::string_view mode) -> int
 {
     using namespace scan135::config;
     const DeviceConfig config(RegistryIni::load(ini_path), scan135::kPlustekVendorId,
@@ -151,7 +151,7 @@ int cmd_dump_config(const std::string& ini_path, std::string_view mode)
     return kExitOk;
 }
 
-int cmd_init(const std::string& ini_path, bool older_driver_sequence)
+auto cmd_init(const std::string& ini_path, bool older_driver_sequence) -> int
 {
     using namespace scan135::config;
     // Parse the model file before opening the device: a bad file never leads to USB traffic.
@@ -176,7 +176,7 @@ int cmd_init(const std::string& ini_path, bool older_driver_sequence)
     return kExitOk;
 }
 
-int cmd_holder_move(bool feed)
+auto cmd_holder_move(bool feed) -> int
 {
     const auto transport =
         scan135::usb::LibusbTransport::open(scan135::kPlustekVendorId, scan135::kOpticFilm135iProductId);
@@ -188,7 +188,7 @@ int cmd_holder_move(bool feed)
     return kExitOk;
 }
 
-int cmd_load(std::string_view seconds_text)
+auto cmd_load(std::string_view seconds_text) -> int
 {
     const auto seconds = scan135::util::parse_unsigned(seconds_text, 10, 3600);
     if (!seconds || *seconds == 0) {
@@ -247,7 +247,7 @@ int cmd_load(std::string_view seconds_text)
     return kExitOk;
 }
 
-int cmd_watch(std::string_view seconds_text)
+auto cmd_watch(std::string_view seconds_text) -> int
 {
     const auto seconds = scan135::util::parse_unsigned(seconds_text, 10, 3600);
     if (!seconds || *seconds == 0) {
@@ -284,28 +284,27 @@ int cmd_watch(std::string_view seconds_text)
     return kExitOk;
 }
 
-std::string triple(const scan135::device::calib::ChannelValues& v, int precision = 0)
+auto triple(const scan135::device::calib::ChannelValues& v, int precision = 0) -> std::string
 {
     std::ostringstream out;
     out << std::fixed << std::setprecision(precision) << v[0] << " / " << v[1] << " / " << v[2];
     return out.str();
 }
 
-template <typename T>
-std::string triple(const std::array<T, 3>& v)
+template <typename T> auto triple(const std::array<T, 3>& v) -> std::string
 {
     return std::to_string(+v[0]) + " / " + std::to_string(+v[1]) + " / " + std::to_string(+v[2]);
 }
 
 /// Scan mode from the command line: resolution, film and IR (lines unset).
-std::string describe(const scan135::genesys::ScanRequest& request)
+auto describe(const scan135::genesys::ScanRequest& request) -> std::string
 {
     return std::to_string(request.dpi) + " dpi " +
            (request.film == scan135::genesys::FilmMode::Negative ? "negative" : "positive") + " colour" +
            (request.infrared ? " with IR" : "");
 }
 
-int cmd_calibrate(const std::string& ini_path, const scan135::genesys::ScanRequest& request)
+auto cmd_calibrate(const std::string& ini_path, const scan135::genesys::ScanRequest& request) -> int
 {
     using namespace scan135::config;
     namespace dev = scan135::device;
@@ -356,19 +355,19 @@ class ImageOutput {
 public:
     ImageOutput() = default;
     ImageOutput(const ImageOutput&) = delete;
-    ImageOutput& operator=(const ImageOutput&) = delete;
+    auto operator=(const ImageOutput&) -> ImageOutput& = delete;
     ImageOutput(ImageOutput&&) = delete;
-    ImageOutput& operator=(ImageOutput&&) = delete;
+    auto operator=(ImageOutput&&) -> ImageOutput& = delete;
     virtual ~ImageOutput() = default;
 
     /// Pixel-interleaved samples: R,G,B or R,G,B,IR.
     virtual void write_line(const std::vector<std::uint16_t>& line) = 0;
     virtual void finish() = 0;
     /// The files written, for the report.
-    [[nodiscard]] virtual std::string files() const = 0;
+    [[nodiscard]] virtual auto files() const -> std::string = 0;
 };
 
-std::ofstream open_output(const std::string& path)
+auto open_output(const std::string& path) -> std::ofstream
 {
     std::ofstream file(path, std::ios::binary);
     if (!file) {
@@ -414,13 +413,13 @@ public:
         }
     }
 
-    [[nodiscard]] std::string files() const override
+    [[nodiscard]] auto files() const -> std::string override
     {
         return path_ + (channels_ == 4 ? ", IR to " + ir_path() : std::string{});
     }
 
 private:
-    [[nodiscard]] std::string ir_path() const { return path_ + ".ir.pgm"; }
+    [[nodiscard]] auto ir_path() const -> std::string { return path_ + ".ir.pgm"; }
 
     std::string path_;
     std::size_t channels_;
@@ -453,7 +452,7 @@ public:
         bytes_ = static_cast<std::uint64_t>(std::streamoff{file_.tellp()});
     }
 
-    [[nodiscard]] std::string files() const override
+    [[nodiscard]] auto files() const -> std::string override
     {
         std::ostringstream text;
         text << path_ << " (" << (writer_.big_tiff() ? "BigTIFF, " : "") << bytes_ / (std::uint64_t{1024} * 1024U) << " MiB, "
@@ -480,9 +479,9 @@ public:
     }
 
     AsyncOutput(const AsyncOutput&) = delete;
-    AsyncOutput& operator=(const AsyncOutput&) = delete;
+    auto operator=(const AsyncOutput&) -> AsyncOutput& = delete;
     AsyncOutput(AsyncOutput&&) = delete;
-    AsyncOutput& operator=(AsyncOutput&&) = delete;
+    auto operator=(AsyncOutput&&) -> AsyncOutput& = delete;
     ~AsyncOutput() override
     {
         stop();
@@ -505,7 +504,7 @@ public:
         inner_->finish();
     }
 
-    [[nodiscard]] std::string files() const override { return inner_->files(); }
+    [[nodiscard]] auto files() const -> std::string override { return inner_->files(); }
 
 private:
     void stop()
@@ -562,7 +561,7 @@ private:
     std::thread worker_; // last: starts after everything it uses exists
 };
 
-bool is_tiff_path(std::string path)
+auto is_tiff_path(std::string path) -> bool
 {
     std::transform(path.begin(), path.end(), path.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -572,8 +571,8 @@ bool is_tiff_path(std::string path)
     return ends_with(".tif") || ends_with(".tiff");
 }
 
-std::unique_ptr<ImageOutput> make_output(const std::string& path, std::size_t width, std::size_t lines,
-                                         std::size_t channels, unsigned dpi)
+auto make_output(const std::string& path, std::size_t width, std::size_t lines, std::size_t channels, unsigned dpi)
+    -> std::unique_ptr<ImageOutput>
 {
     if (!is_tiff_path(path)) {
         return std::make_unique<PnmOutput>(path, width, lines, channels);
@@ -586,8 +585,8 @@ std::unique_ptr<ImageOutput> make_output(const std::string& path, std::size_t wi
     return std::make_unique<AsyncOutput>(std::make_unique<TiffOutput>(path, format));
 }
 
-int cmd_scan(const std::string& ini_path, const std::string& out_path, std::string_view lines_text,
-             scan135::genesys::ScanRequest request)
+auto cmd_scan(const std::string& ini_path, const std::string& out_path, std::string_view lines_text,
+              scan135::genesys::ScanRequest request) -> int
 {
     using namespace scan135::config;
     namespace dev = scan135::device;
@@ -637,7 +636,7 @@ struct PnmInput {
     std::size_t channels{};
 };
 
-PnmInput open_pnm(const std::string& path, std::string_view magic)
+auto open_pnm(const std::string& path, std::string_view magic) -> PnmInput
 {
     PnmInput in{std::ifstream(path, std::ios::binary), 0, 0, magic == "P6" ? 3U : 1U};
     if (!in.file) {
@@ -668,7 +667,7 @@ PnmInput open_pnm(const std::string& path, std::string_view magic)
     return in;
 }
 
-int cmd_to_tiff(const std::string& in_path, const std::string& out_path, unsigned dpi)
+auto cmd_to_tiff(const std::string& in_path, const std::string& out_path, unsigned dpi) -> int
 {
     if (!is_tiff_path(out_path)) {
         throw std::invalid_argument("the output name must end in .tif or .tiff: " + out_path);
@@ -713,7 +712,7 @@ int cmd_to_tiff(const std::string& in_path, const std::string& out_path, unsigne
     return kExitOk;
 }
 
-unsigned parse_dpi(const std::string& text)
+auto parse_dpi(const std::string& text) -> unsigned
 {
     const auto dpi = scan135::util::parse_unsigned(text, 10, 7200);
     if (!dpi || !scan135::genesys::is_supported_dpi(static_cast<unsigned>(*dpi))) {
@@ -722,7 +721,7 @@ unsigned parse_dpi(const std::string& text)
     return static_cast<unsigned>(*dpi);
 }
 
-int run(const std::vector<std::string>& args)
+auto run(const std::vector<std::string>& args) -> int
 {
     if (args.empty()) {
         print_usage();
@@ -791,7 +790,7 @@ int run(const std::vector<std::string>& args)
 
 }  // namespace
 
-int main(int argc, char* argv[])
+auto main(int argc, char* argv[]) -> int
 {
     try {
         // Copy arguments into owning strings once; no pointer arithmetic beyond this point.

@@ -68,7 +68,7 @@ TEST(DecodeLe16, RejectsOddLength)
 
 /// Stream line s of a 1-pixel scan: each channel encodes the scene line it
 /// belongs to (R lags 4, G lags 2, B none) plus a channel marker.
-Line stream_line(int s)
+auto stream_line(int s) -> Line
 {
     auto sample = [](int scene, int channel) {
         return static_cast<Sample>(scene >= 0 ? (scene * 10) + channel : 0xFFFF);

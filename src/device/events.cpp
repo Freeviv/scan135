@@ -21,7 +21,7 @@ constexpr std::size_t kMaxDrained = 16;
 
 } // namespace
 
-DeviceEvent decode_event(std::uint8_t code) noexcept
+auto decode_event(std::uint8_t code) noexcept -> DeviceEvent
 {
     switch (code) {
     case kCodeHolderInserted:
@@ -39,7 +39,7 @@ DeviceEvent decode_event(std::uint8_t code) noexcept
     }
 }
 
-std::string_view to_string(Event event) noexcept
+auto to_string(Event event) noexcept -> std::string_view
 {
     switch (event) {
     case Event::HolderInserted:
@@ -58,22 +58,22 @@ std::string_view to_string(Event event) noexcept
     return "unknown event";
 }
 
-std::optional<DeviceEvent> wait_for_event(usb::Transport& transport, std::chrono::milliseconds timeout)
+auto wait_for_event(usb::Transport& transport, std::chrono::milliseconds timeout) -> std::optional<DeviceEvent>
 {
     // Counting slices instead of reading a clock keeps the wait testable.
-    std::chrono::milliseconds waited{0};
-    do {
+    // At least one read, also with a zero timeout.
+    for (std::chrono::milliseconds waited{0}; waited == std::chrono::milliseconds{0} || waited < timeout;) {
         const auto slice = std::min(kEventSlice, timeout - waited);
         const usb::Bytes data = transport.interrupt_in(kEventSize, std::max(slice, kMinWait));
         if (!data.empty()) {
             return decode_event(data.front());
         }
-        waited += slice;
-    } while (waited < timeout);
+        waited += std::max(slice, kMinWait);
+    }
     return std::nullopt;
 }
 
-std::size_t drain_events(usb::Transport& transport)
+auto drain_events(usb::Transport& transport) -> std::size_t
 {
     std::size_t drained = 0;
     while (drained < kMaxDrained && !transport.interrupt_in(kEventSize, kDrainTimeout).empty()) {
@@ -82,8 +82,8 @@ std::size_t drain_events(usb::Transport& transport)
     return drained;
 }
 
-bool wait_for_holder_insertion(usb::Transport& transport, std::chrono::milliseconds timeout,
-                               const std::function<void(const DeviceEvent&)>& on_other)
+auto wait_for_holder_insertion(usb::Transport& transport, std::chrono::milliseconds timeout,
+                               const std::function<void(const DeviceEvent&)>& on_other) -> bool
 {
     std::chrono::milliseconds waited{0};
     while (waited < timeout) {

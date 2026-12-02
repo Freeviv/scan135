@@ -47,14 +47,14 @@ struct MotionTiming {
 };
 
 /// MotionTiming that really sleeps (std::this_thread::sleep_for).
-[[nodiscard]] MotionTiming default_motion_timing();
+[[nodiscard]] auto default_motion_timing() -> MotionTiming;
 
 /// True if a film holder is fully inside (GPIO 0x31 bit 3 clear). While a holder
 /// is only pushed into the slot entrance this is still false; see kStatusLoaderSensor.
-[[nodiscard]] bool holder_present(genesys::Protocol& protocol);
+[[nodiscard]] auto holder_present(genesys::Protocol& protocol) -> bool;
 
 /// True if the loader sensor (0x101 bit 3) sees a holder at the slot entrance.
-[[nodiscard]] bool holder_at_entrance(genesys::Protocol& protocol);
+[[nodiscard]] auto holder_at_entrance(genesys::Protocol& protocol) -> bool;
 
 /// Result of a holder move.
 struct HolderReport {
@@ -73,7 +73,7 @@ struct HolderReport {
 /// sees no holder (before or after the settle delay), the motor is already
 /// running, or a move does not start or end in time (the motor is then
 /// switched off).
-HolderReport feed_holder(genesys::Protocol& protocol, const MotionTiming& timing);
+auto feed_holder(genesys::Protocol& protocol, const MotionTiming& timing) -> HolderReport;
 
 /// Waits until the holder is home after a scan (the scan sets AGOHOME): the
 /// motor has stopped (0x101 MOTORENB clear) with FEEDFSH set, status 0xF8 as in
@@ -83,13 +83,13 @@ HolderReport feed_holder(genesys::Protocol& protocol, const MotionTiming& timing
 /// ended early, e.g. 0xD8 after a full-holder 7200 dpi scan whose clocks were
 /// switched during the return), or, after switching the motor off, if it still
 /// runs after MotionTiming::home_timeout.
-HolderReport wait_for_holder_home(genesys::Protocol& protocol, const MotionTiming& timing);
+auto wait_for_holder_home(genesys::Protocol& protocol, const MotionTiming& timing) -> HolderReport;
 
 /// Pushes the holder out: 3090 steps with register 0x09 = 0x08 during the move
 /// (probably the direction; 0x02 is the same as for the forward feed). Same
 /// errors as feed_holder(), except that it needs a holder fully inside
 /// (holder_present()).
-HolderReport eject_holder(genesys::Protocol& protocol, const MotionTiming& timing);
+auto eject_holder(genesys::Protocol& protocol, const MotionTiming& timing) -> HolderReport;
 
 } // namespace scan135::device
 

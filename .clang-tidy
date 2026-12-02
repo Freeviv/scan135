@@ -19,14 +19,16 @@ Checks: >
   -misc-non-private-member-variables-in-classes,
   -cppcoreguidelines-non-private-member-variables-in-classes,
   -misc-include-cleaner,
-  -modernize-use-trailing-return-type,
   -modernize-use-nodiscard,
   -readability-identifier-length,
   -readability-function-cognitive-complexity
 WarningsAsErrors: ''
-HeaderFilterRegex: '(include|src|tools)/.*'
+HeaderFilterRegex: '(include|src|tools|tests|examples)/.*'
 FormatStyle: file
 CheckOptions:
+  # Trailing return types for functions; lambdas keep deduced return types.
+  - key: modernize-use-trailing-return-type.TransformLambdas
+    value: none
   - key: readability-identifier-naming.NamespaceCase
     value: lower_case
   - key: readability-identifier-naming.ClassCase

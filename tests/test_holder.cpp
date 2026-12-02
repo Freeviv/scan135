@@ -39,12 +39,12 @@ protected:
         scanner.reads[kRegMotorControl] = {0x18};
     }
 
-    [[nodiscard]] bool wrote(const std::string& line) const
+    [[nodiscard]] auto wrote(const std::string& line) const -> bool
     {
         return std::find(scanner.log.begin(), scanner.log.end(), line) != scanner.log.end();
     }
 
-    [[nodiscard]] bool any_register_write_before_failure() const
+    [[nodiscard]] auto any_register_write_before_failure() const -> bool
     {
         return std::any_of(scanner.log.begin(), scanner.log.end(),
                            [](const std::string& line) { return line.rfind("WREG", 0) == 0; });
@@ -52,20 +52,20 @@ protected:
 };
 
 /// Upload of the holder slope table to tables 3 and 4.
-std::vector<std::string> tables_upload()
+auto tables_upload() -> std::vector<std::string>
 {
     return {"BULKHDR idx=0001 addr=1000c000 len=512", "BULK OUT len=512", "BULKHDR idx=0001 addr=10010000 len=512",
             "BULK OUT len=512"};
 }
 
 /// Register setup of the later holder moves, as recorded.
-std::string full_move_line(const std::string& motor_and_steps)
+auto full_move_line(const std::string& motor_and_steps) -> std::string
 {
     return "WREG 01c=00 " + motor_and_steps +
            " 07d=00 07e=75 07f=30 08a=00 08b=00 08c=00 08d=00 08e=00 08f=00 090=00 091=2a 092=f8 0ae=00 0af=ff";
 }
 
-std::vector<std::string> concat(std::initializer_list<std::vector<std::string>> parts)
+auto concat(std::initializer_list<std::vector<std::string>> parts) -> std::vector<std::string>
 {
     std::vector<std::string> out;
     for (const auto& part : parts) {

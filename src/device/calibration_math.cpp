@@ -23,7 +23,7 @@ void append_u16(usb::Bytes& out, std::uint16_t value)
 
 } // namespace
 
-std::vector<std::uint16_t> decode_samples(const usb::Bytes& data)
+auto decode_samples(const usb::Bytes& data) -> std::vector<std::uint16_t>
 {
     std::vector<std::uint16_t> samples(data.size() / 2);
     for (std::size_t i = 0; i < samples.size(); ++i) {
@@ -32,8 +32,8 @@ std::vector<std::uint16_t> decode_samples(const usb::Bytes& data)
     return samples;
 }
 
-std::vector<std::uint16_t> channel_of_line(const std::vector<std::uint16_t>& samples, std::size_t width,
-                                           std::size_t line, std::size_t channel)
+auto channel_of_line(const std::vector<std::uint16_t>& samples, std::size_t width, std::size_t line,
+                     std::size_t channel) -> std::vector<std::uint16_t>
 {
     if (channel >= kChannels || width == 0 || (line + 1) * width * kChannels > samples.size()) {
         throw std::out_of_range("channel_of_line: line or channel outside the data");
@@ -46,20 +46,20 @@ std::vector<std::uint16_t> channel_of_line(const std::vector<std::uint16_t>& sam
     return out;
 }
 
-std::uint16_t encode_offset(int value)
+auto encode_offset(int value) -> std::uint16_t
 {
     const int clamped = std::clamp(value, -kMaxOffset, kMaxOffset);
     const auto magnitude = static_cast<std::uint16_t>(std::abs(clamped));
     return clamped < 0 ? static_cast<std::uint16_t>(kOffsetSignBit | magnitude) : magnitude;
 }
 
-int decode_offset(std::uint16_t code) noexcept
+auto decode_offset(std::uint16_t code) noexcept -> int
 {
     const auto magnitude = static_cast<int>(code & kOffsetMagnitudeMask);
     return (code & kOffsetSignBit) != 0 ? -magnitude : magnitude;
 }
 
-double optical_black(const std::vector<std::uint16_t>& channel, std::size_t first, std::size_t last)
+auto optical_black(const std::vector<std::uint16_t>& channel, std::size_t first, std::size_t last) -> double
 {
     if (first > last || last >= channel.size()) {
         throw std::out_of_range("optical_black: pixel range outside the line");
@@ -69,7 +69,7 @@ double optical_black(const std::vector<std::uint16_t>& channel, std::size_t firs
     return sum / static_cast<double>(last - first + 1);
 }
 
-double offset_slope(double black_low, double black_high)
+auto offset_slope(double black_low, double black_high) -> double
 {
     const double slope = (black_high - black_low) / kProbeDistance;
     if (!(slope > 0.0)) {
@@ -78,13 +78,13 @@ double offset_slope(double black_low, double black_high)
     return slope;
 }
 
-int black_offset(double black_low, double black_high)
+auto black_offset(double black_low, double black_high) -> int
 {
     const double exact = kProbeOffsetLow - (black_low / offset_slope(black_low, black_high));
     return std::clamp(static_cast<int>(std::ceil(exact + kBlackOffsetMargin)), -kMaxOffset, kMaxOffset);
 }
 
-int pedestal_offset(int zero_offset, double slope, double target)
+auto pedestal_offset(int zero_offset, double slope, double target) -> int
 {
     if (!(slope > 0.0) || target < 0.0) {
         throw std::invalid_argument("pedestal_offset: slope must be positive and target not negative");
@@ -92,7 +92,7 @@ int pedestal_offset(int zero_offset, double slope, double target)
     return std::clamp(zero_offset + static_cast<int>(std::floor(target / slope)), -kMaxOffset, kMaxOffset);
 }
 
-double lit_percentile95(const std::vector<std::uint16_t>& channel, std::uint16_t lit_threshold)
+auto lit_percentile95(const std::vector<std::uint16_t>& channel, std::uint16_t lit_threshold) -> double
 {
     std::vector<std::uint16_t> lit;
     std::copy_if(channel.begin(), channel.end(), std::back_inserter(lit),
@@ -107,7 +107,7 @@ double lit_percentile95(const std::vector<std::uint16_t>& channel, std::uint16_t
     return lit[rank];
 }
 
-std::uint8_t gain_code(double level, double target)
+auto gain_code(double level, double target) -> std::uint8_t
 {
     if (!(target > 0.0) || level < 0.0) {
         throw std::invalid_argument("gain_code: target must be positive and level not negative");
@@ -116,7 +116,7 @@ std::uint8_t gain_code(double level, double target)
     return static_cast<std::uint8_t>(std::clamp(exact, 0.0, static_cast<double>(kMaxGainCode)));
 }
 
-std::uint16_t trimmed_mean(std::vector<std::uint16_t> samples)
+auto trimmed_mean(std::vector<std::uint16_t> samples) -> std::uint16_t
 {
     if (samples.size() <= kTrimLow + kTrimHigh) {
         throw std::invalid_argument("trimmed_mean: too few samples");
@@ -128,7 +128,7 @@ std::uint16_t trimmed_mean(std::vector<std::uint16_t> samples)
     return static_cast<std::uint16_t>(sum / static_cast<std::uint64_t>(last - first));
 }
 
-std::uint16_t shading_gain(std::uint32_t pixel_gain, std::uint16_t white) noexcept
+auto shading_gain(std::uint32_t pixel_gain, std::uint16_t white) noexcept -> std::uint16_t
 {
     constexpr std::uint64_t kMaxGain = std::numeric_limits<std::uint16_t>::max();
     if (white == 0) {
@@ -138,8 +138,8 @@ std::uint16_t shading_gain(std::uint32_t pixel_gain, std::uint16_t white) noexce
     return static_cast<std::uint16_t>(std::min(gain, kMaxGain));
 }
 
-std::vector<std::uint16_t> exposure_lines(const std::vector<std::uint16_t>& samples, std::size_t width,
-                                          std::size_t exposures, std::size_t index)
+auto exposure_lines(const std::vector<std::uint16_t>& samples, std::size_t width, std::size_t exposures,
+                    std::size_t index) -> std::vector<std::uint16_t>
 {
     const std::size_t per_line = width * kChannels;
     if (width == 0 || exposures == 0 || index >= exposures || samples.size() % (per_line * exposures) != 0) {
@@ -155,7 +155,7 @@ std::vector<std::uint16_t> exposure_lines(const std::vector<std::uint16_t>& samp
     return out;
 }
 
-std::vector<std::uint16_t> trimmed_means(const std::vector<std::uint16_t>& samples, std::size_t width)
+auto trimmed_means(const std::vector<std::uint16_t>& samples, std::size_t width) -> std::vector<std::uint16_t>
 {
     const std::size_t per_line = width * kChannels;
     if (width == 0 || samples.size() % per_line != 0) {
@@ -173,7 +173,7 @@ std::vector<std::uint16_t> trimmed_means(const std::vector<std::uint16_t>& sampl
     return out;
 }
 
-usb::Bytes shading_table_bytes(const std::vector<ShadingEntry>& entries)
+auto shading_table_bytes(const std::vector<ShadingEntry>& entries) -> usb::Bytes
 {
     usb::Bytes out;
     const std::size_t blocks = (entries.size() + kShadingEntriesPerBlock - 1) / kShadingEntriesPerBlock;

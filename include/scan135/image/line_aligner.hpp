@@ -37,13 +37,13 @@ struct ChannelDelays {
     std::size_t odd_pixels{};
 
     /// Largest total lag (a channel plus odd_pixels).
-    [[nodiscard]] std::size_t max() const noexcept;
+    [[nodiscard]] auto max() const noexcept -> std::size_t;
 
-    friend bool operator==(const ChannelDelays& a, const ChannelDelays& b) noexcept
+    friend auto operator==(const ChannelDelays& a, const ChannelDelays& b) noexcept -> bool
     {
         return a.red == b.red && a.green == b.green && a.blue == b.blue && a.odd_pixels == b.odd_pixels;
     }
-    friend bool operator!=(const ChannelDelays& a, const ChannelDelays& b) noexcept { return !(a == b); }
+    friend auto operator!=(const ChannelDelays& a, const ChannelDelays& b) noexcept -> bool { return !(a == b); }
 };
 
 /// Channel delays for a scan resolution.
@@ -53,11 +53,11 @@ struct ChannelDelays {
 /// (verified on hardware at 600, 1200, 1800, 2400, 3600 and 7200 dpi). Positive: blue lags
 /// most (ASSUMPTION, not seen on hardware). Throws std::invalid_argument if a
 /// resolution is zero or the delay is not a whole number of lines.
-[[nodiscard]] ChannelDelays channel_delays(int line_space, unsigned hw_dpi, unsigned scan_dpi);
+[[nodiscard]] auto channel_delays(int line_space, unsigned hw_dpi, unsigned scan_dpi) -> ChannelDelays;
 
 /// Converts raw little-endian 16-bit image bytes into samples.
 /// Throws std::invalid_argument for an odd byte count.
-[[nodiscard]] Line decode_le16(const usb::Bytes& bytes);
+[[nodiscard]] auto decode_le16(const usb::Bytes& bytes) -> Line;
 
 /// Streaming realignment: feed raw stream lines in order, receive aligned scene
 /// lines. Output line y takes R from stream line y + delays.red, G from
@@ -76,13 +76,13 @@ public:
 
     /// Feeds one raw line (pixels_per_line * 3 samples, else
     /// std::invalid_argument). Returns the next aligned line once available.
-    [[nodiscard]] std::optional<Line> push(Line raw);
+    [[nodiscard]] auto push(Line raw) -> std::optional<Line>;
 
     /// Drops all buffered lines (e.g. for a new scan).
     void reset() noexcept;
 
-    [[nodiscard]] std::size_t pixels_per_line() const noexcept { return pixels_per_line_; }
-    [[nodiscard]] const ChannelDelays& delays() const noexcept { return delays_; }
+    [[nodiscard]] auto pixels_per_line() const noexcept -> std::size_t { return pixels_per_line_; }
+    [[nodiscard]] auto delays() const noexcept -> const ChannelDelays& { return delays_; }
 
 private:
     std::size_t pixels_per_line_;

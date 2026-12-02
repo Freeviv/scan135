@@ -18,13 +18,13 @@ constexpr std::size_t kMaxRegisterKeyDigits = 3;
 constexpr std::size_t kMaxMaskDigits = 2;
 constexpr unsigned kHexRadix = 16;
 
-[[nodiscard]] bool is_separator(char c) noexcept
+[[nodiscard]] auto is_separator(char c) noexcept -> bool
 {
     return c == '\\' || c == '/';
 }
 
 /// Splits on '\' and '/'. Empty segments are dropped.
-[[nodiscard]] std::vector<std::string> split_path(std::string_view path)
+[[nodiscard]] auto split_path(std::string_view path) -> std::vector<std::string>
 {
     std::vector<std::string> segments;
     std::string current;
@@ -46,7 +46,7 @@ constexpr unsigned kHexRadix = 16;
 }
 
 /// Mode paths come from users: only plain segment names are allowed.
-[[nodiscard]] std::vector<std::string> split_mode_path(std::string_view path)
+[[nodiscard]] auto split_mode_path(std::string_view path) -> std::vector<std::string>
 {
     auto segments = split_path(path);
     for (const auto& segment : segments) {
@@ -57,13 +57,13 @@ constexpr unsigned kHexRadix = 16;
     return segments;
 }
 
-[[nodiscard]] std::string hex4(std::uint16_t value)
+[[nodiscard]] auto hex4(std::uint16_t value) -> std::string
 {
     return util::to_hex(value, 4);
 }
 
 /// Joins path segments with '\' (registry key syntax).
-[[nodiscard]] std::string join_path(const std::vector<std::string>& path)
+[[nodiscard]] auto join_path(const std::vector<std::string>& path) -> std::string
 {
     std::string name;
     for (const auto& segment : path) {
@@ -75,13 +75,13 @@ constexpr unsigned kHexRadix = 16;
     return name;
 }
 
-[[nodiscard]] bool ends_with(std::string_view text, std::string_view suffix) noexcept
+[[nodiscard]] auto ends_with(std::string_view text, std::string_view suffix) noexcept -> bool
 {
     return text.size() >= suffix.size() && text.substr(text.size() - suffix.size()) == suffix;
 }
 
 /// Parses 1..max_digits hex digits; std::nullopt if not a hex number.
-[[nodiscard]] std::optional<std::uint64_t> parse_hex(std::string_view text, std::size_t max_digits) noexcept
+[[nodiscard]] auto parse_hex(std::string_view text, std::size_t max_digits) noexcept -> std::optional<std::uint64_t>
 {
     if (text.size() > max_digits) {
         return std::nullopt;
@@ -89,12 +89,12 @@ constexpr unsigned kHexRadix = 16;
     return util::parse_unsigned(text, kHexRadix, UINT16_MAX);
 }
 
-[[nodiscard]] const std::vector<std::uint8_t>* as_bytes(const IniValue& value) noexcept
+[[nodiscard]] auto as_bytes(const IniValue& value) noexcept -> const std::vector<std::uint8_t>*
 {
     return std::get_if<std::vector<std::uint8_t>>(&value);
 }
 
-[[nodiscard]] std::string_view trim(std::string_view text) noexcept
+[[nodiscard]] auto trim(std::string_view text) noexcept -> std::string_view
 {
     constexpr std::string_view kWhitespace = " \t";
     const auto first = text.find_first_not_of(kWhitespace);
@@ -104,7 +104,7 @@ constexpr unsigned kHexRadix = 16;
     return text.substr(first, text.find_last_not_of(kWhitespace) - first + 1);
 }
 
-[[nodiscard]] std::int64_t parse_int(std::string_view token, std::string_view name)
+[[nodiscard]] auto parse_int(std::string_view token, std::string_view name) -> std::int64_t
 {
     const auto value = util::parse_integer(token);
     if (!value) {
@@ -188,7 +188,7 @@ void DeviceConfig::apply_section(const std::vector<std::string>& path, Settings&
     active.erase(key);
 }
 
-Settings DeviceConfig::resolve(std::string_view mode_path) const
+auto DeviceConfig::resolve(std::string_view mode_path) const -> Settings
 {
     const auto segments = split_mode_path(mode_path);
     Settings settings;
@@ -210,7 +210,7 @@ Settings DeviceConfig::resolve(std::string_view mode_path) const
     return settings;
 }
 
-Settings DeviceConfig::section(std::string_view relative_path) const
+auto DeviceConfig::section(std::string_view relative_path) const -> Settings
 {
     std::vector<std::string> path = root_path_;
     for (auto& segment : split_mode_path(relative_path)) {
@@ -222,7 +222,7 @@ Settings DeviceConfig::section(std::string_view relative_path) const
     return settings;
 }
 
-genesys::RegisterSet asic_registers(const Settings& settings)
+auto asic_registers(const Settings& settings) -> genesys::RegisterSet
 {
     genesys::RegisterSet registers;
     try {
@@ -274,7 +274,7 @@ genesys::RegisterSet asic_registers(const Settings& settings)
     return registers;
 }
 
-std::vector<AfeWrite> afe_writes(const Settings& settings)
+auto afe_writes(const Settings& settings) -> std::vector<AfeWrite>
 {
     std::vector<AfeWrite> writes;
     const auto it = settings.find(std::string(kAfeKey));
@@ -292,7 +292,7 @@ std::vector<AfeWrite> afe_writes(const Settings& settings)
     return writes;
 }
 
-std::optional<std::string> get_string(const Settings& settings, std::string_view name)
+auto get_string(const Settings& settings, std::string_view name) -> std::optional<std::string>
 {
     const auto it = settings.find(to_lower_ascii(name));
     if (it == settings.end()) {
@@ -304,7 +304,7 @@ std::optional<std::string> get_string(const Settings& settings, std::string_view
     return std::nullopt;
 }
 
-std::optional<std::vector<std::int64_t>> get_int_list(const Settings& settings, std::string_view name)
+auto get_int_list(const Settings& settings, std::string_view name) -> std::optional<std::vector<std::int64_t>>
 {
     const auto text = get_string(settings, name);
     if (!text) {

@@ -41,11 +41,11 @@ struct HolderCode {
 /// line must be above the holder (bright, no holder in the light path), which
 /// is the case for a scan from the home position. Throws std::invalid_argument
 /// for malformed input.
-[[nodiscard]] HolderCode read_holder_code(const std::vector<Line>& lines, std::size_t pixels, std::size_t channels,
-                                          unsigned dpi);
+[[nodiscard]] auto read_holder_code(const std::vector<Line>& lines, std::size_t pixels, std::size_t channels,
+                                    unsigned dpi) -> HolderCode;
 
 /// Maps a code to a holder type (Unknown if no holder or an unknown pattern).
-[[nodiscard]] HolderType classify_holder(const HolderCode& code) noexcept;
+[[nodiscard]] auto classify_holder(const HolderCode& code) noexcept -> HolderType;
 
 }  // namespace scan135::image
 

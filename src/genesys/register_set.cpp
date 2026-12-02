@@ -41,7 +41,7 @@ void RegisterSet::set_multi(std::uint16_t first, const std::vector<std::uint8_t>
     }
 }
 
-std::optional<std::uint8_t> RegisterSet::get(std::uint16_t address) const
+auto RegisterSet::get(std::uint16_t address) const -> std::optional<std::uint8_t>
 {
     const auto it = values_.find(address);
     if (it == values_.end()) {
@@ -57,7 +57,7 @@ void RegisterSet::merge(const RegisterSet& other)
     }
 }
 
-std::vector<RegisterWrite> RegisterSet::to_writes() const
+auto RegisterSet::to_writes() const -> std::vector<RegisterWrite>
 {
     std::vector<RegisterWrite> writes;
     writes.reserve(values_.size());
