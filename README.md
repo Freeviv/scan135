@@ -23,12 +23,16 @@ and Windows (with WinUSB) are possible. Reverse-engineering notes: [NOTES.md](NO
 | `src/device/` | device-level sequences on top of the protocol (power-on, holder feed/eject, events, calibration, scan) |
 | `src/usb/` | libusb transport (`LibusbTransport`); the only code touching the OS |
 | `tools/scan135ctl.cpp` | diagnostics CLI |
+| `examples/` | example programs for library users |
+| `docs/` | library documentation |
 | `tools/capture/` | Python 3 scripts (stdlib only) that decode USBPcap captures of the Windows driver |
 | `tests/` | GoogleTest/GMock unit tests (USB is mocked via `usb::Transport`) |
 | `packaging/udev/` | udev rule for non-root device access |
 
 Libraries: `scan135::core` (no dependencies, holds all testable logic),
 `scan135::tiff` (16-bit TIFF writer, adds zlib) and `scan135::usb` (adds libusb).
+**Using the library in your own program: [docs/library.md](docs/library.md)**, with a
+complete example in [examples/scan_holder.cpp](examples/scan_holder.cpp).
 
 ### Vendor files
 

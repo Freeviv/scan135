@@ -10,6 +10,7 @@
 #include "scan135/image/toggle_assembler.hpp"
 
 #include <algorithm>
+#include <functional>
 #include <stdexcept>
 #include <variant>
 
@@ -186,11 +187,14 @@ ScanOptions scan_options(const config::Settings& mode)
     return options;
 }
 
-ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
-                const CalibrationConstants& constants, const genesys::ScanPlan& plan, const ScanOptions& options,
-                const MotionTiming& timing, const LineSink& sink, const RawSink& raw)
+namespace {
+
+/// The scan after the argument checks; `calibrate` brings the scanner into the
+/// calibrated state (measuring, or from a stored calibration) and returns it.
+ScanReport run_scan(genesys::Protocol& protocol, const genesys::ScanPlan& plan, const ScanOptions& options,
+                    const MotionTiming& timing, const LineSink& sink, const RawSink& raw,
+                    const std::function<CalibrationResult()>& calibrate)
 {
-    check_plan(plan, constants);
     if (!sink) {
         throw std::invalid_argument("scan: no line sink");
     }
@@ -208,7 +212,7 @@ ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& s
     const detail::GpioSnapshot gpio = detail::save_gpio_state(protocol);
     ScanReport report;
     try {
-        report.calibration = detail::run_calibration(protocol, setup, constants, plan.request, timing);
+        report.calibration = calibrate();
 
         protocol.write_registers(plan.registers());
         upload_slope_tables(protocol, plan);
@@ -253,6 +257,31 @@ ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& s
     }
     detail::idle_clocks(protocol);
     return report;
+}
+
+} // namespace
+
+ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
+                const CalibrationConstants& constants, const genesys::ScanPlan& plan, const ScanOptions& options,
+                const MotionTiming& timing, const LineSink& sink, const RawSink& raw)
+{
+    check_plan(plan, constants);
+    return run_scan(protocol, plan, options, timing, sink, raw, [&] {
+        return detail::run_calibration(protocol, setup, constants, plan.request, timing);
+    });
+}
+
+ScanReport scan(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
+                const CalibrationConstants& constants, const CalibrationResult& calibration,
+                const genesys::ScanPlan& plan, const ScanOptions& options, const MotionTiming& timing,
+                const LineSink& sink, const RawSink& raw)
+{
+    check_plan(plan, constants);
+    detail::check_calibration(constants, calibration, plan.request); // before any device access
+    return run_scan(protocol, plan, options, timing, sink, raw, [&] {
+        detail::apply_calibration(protocol, setup, constants, calibration, timing);
+        return calibration;
+    });
 }
 
 } // namespace scan135::device

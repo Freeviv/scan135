@@ -471,6 +471,9 @@ TEST_P(CalibrationModeTest, ShadingTablesHaveTheScanWidth)
 {
     const CalibrationResult r = calibrate(protocol, setup, constants, mode, timing);
     const ModeCase& c = GetParam();
+    EXPECT_EQ(r.mode.dpi, mode.dpi); // recorded for reuse
+    EXPECT_EQ(r.mode.film, mode.film);
+    EXPECT_EQ(r.mode.infrared, mode.infrared);
     EXPECT_EQ(r.shading.size(), c.shading_width * 3);
     const std::string upload = "addr=10014000 len=" + std::to_string(c.table_bytes);
     EXPECT_EQ(count("BULKHDR idx=0001 " + upload), 4);

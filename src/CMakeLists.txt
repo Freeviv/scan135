@@ -20,7 +20,8 @@ add_library(scan135_core
     device/events.cpp
     device/calibration_math.cpp
     device/calibration.cpp
-    device/scan.cpp)
+    device/scan.cpp
+    scanner.cpp)
 add_library(scan135::core ALIAS scan135_core)
 
 target_include_directories(scan135_core PUBLIC
@@ -28,9 +29,11 @@ target_include_directories(scan135_core PUBLIC
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 scan135_configure_target(scan135_core)
 
-install(TARGETS scan135_core
+set_target_properties(scan135_core PROPERTIES EXPORT_NAME core)
+install(TARGETS scan135_core EXPORT scan135Targets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 # ---------------------------------------------------------------------------
 # scan135_tiff: 16-bit TIFF writer (deflate via zlib).
@@ -46,9 +49,11 @@ if(SCAN135_WITH_TIFF)
         PRIVATE ZLIB::ZLIB)
     scan135_configure_target(scan135_tiff)
 
-    install(TARGETS scan135_tiff
+    set_target_properties(scan135_tiff PROPERTIES EXPORT_NAME tiff)
+    install(TARGETS scan135_tiff EXPORT scan135Targets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
 # ---------------------------------------------------------------------------
@@ -58,7 +63,7 @@ if(SCAN135_WITH_LIBUSB)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
 
-    add_library(scan135_usb usb/libusb_transport.cpp)
+    add_library(scan135_usb usb/libusb_transport.cpp usb/open_scanner.cpp)
     add_library(scan135::usb ALIAS scan135_usb)
 
     target_link_libraries(scan135_usb
@@ -66,7 +71,9 @@ if(SCAN135_WITH_LIBUSB)
         PRIVATE PkgConfig::LIBUSB)
     scan135_configure_target(scan135_usb)
 
-    install(TARGETS scan135_usb
+    set_target_properties(scan135_usb PROPERTIES EXPORT_NAME usb)
+    install(TARGETS scan135_usb EXPORT scan135Targets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()

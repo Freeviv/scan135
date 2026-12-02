@@ -171,6 +171,10 @@ constexpr std::uint8_t kDataPendingBit = 0x01;
 constexpr milliseconds kLampWarmUp{300};
 constexpr milliseconds kLampCoolDown{300};
 constexpr milliseconds kLampSettle{30};
+// Reusing a calibration: a fresh one reads for several seconds after the lamp
+// comes on before the scan starts; give the lamp a comparable time (chosen,
+// checked on the hardware by comparing levels with a fresh calibration).
+constexpr milliseconds kReuseLampSettle{2000};
 constexpr milliseconds kDataTimeout{5000};
 
 std::vector<RegisterWrite> parse_block(std::string_view text)
@@ -607,6 +611,36 @@ CalibrationResult run(genesys::Protocol& protocol, const std::vector<RegisterWri
     return result;
 }
 
+/// The scanner state a calibration ends in (run() above) from a stored result:
+/// lamp and clocks on, mode registers, AFE gains and scan offsets, the
+/// registers of the last read, both shading tables.
+void apply(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup, const CalibrationConstants& k,
+           const ModeBlocks& blocks, const CalibrationResult& c, const MotionTiming& timing)
+{
+    protocol.write_0x8c(k8cIndexClock1, k8cClockIdle);
+    protocol.write_0x8c(k8cIndexClock2, k8cClockIdle);
+    protocol.write_register(kRegLamp, kLampOff);
+    protocol.write_register(kRegLamp, kLampOn);
+    timing.sleep(kLampWarmUp);
+    protocol.write_0x8c(k8cIndexClock1, k8cClockScan);
+    protocol.write_0x8c(k8cIndexClock2, k8cClockScan);
+    protocol.write_registers(setup);
+    write_afe(protocol, 0, k.afe_reg0);
+    write_afe(protocol, 1, k.afe_reg1);
+    write_afe_gains(protocol, c.gain_codes);
+    write_afe_offsets(protocol, c.scan_offsets);
+    set_gpio_output_bits(protocol, kLoaderGpioBit, false);
+    if (c.infrared()) {
+        protocol.write_register(kRegToggle, kToggleOn);
+        set_gpio_output_bits(protocol, kIrGpioBit, true);
+    }
+    protocol.write_registers(blocks.segments);
+    protocol.write_registers(blocks.white);
+    upload_shading(protocol, ShadingTables{c.shading, c.ir_shading});
+    protocol.write_register(kRegShadingDone, kShadingDoneValue);
+    timing.sleep(kReuseLampSettle);
+}
+
 ModeBlocks checked_blocks(const CalibrationConstants& constants, const genesys::ScanRequest& mode)
 {
     if (constants.ir_pixel_gain.has_value() != mode.infrared) {
@@ -639,7 +673,34 @@ CalibrationResult run_calibration(genesys::Protocol& protocol, const std::vector
                                   const CalibrationConstants& constants, const genesys::ScanRequest& mode,
                                   const MotionTiming& timing)
 {
-    return run(protocol, setup, constants, checked_blocks(constants, mode), timing);
+    CalibrationResult result = run(protocol, setup, constants, checked_blocks(constants, mode), timing);
+    result.mode = mode;
+    return result;
+}
+
+void check_calibration(const CalibrationConstants& constants, const CalibrationResult& calibration,
+                       const genesys::ScanRequest& mode)
+{
+    const genesys::ScanRequest& c = calibration.mode;
+    if (c.dpi != mode.dpi || c.film != mode.film || c.infrared != mode.infrared) {
+        throw std::invalid_argument("calibration: made for another mode (" + std::to_string(c.dpi) + " dpi" +
+                                    (c.film == genesys::FilmMode::Negative ? " negative" : " positive") +
+                                    (c.infrared ? " with IR" : "") + ")");
+    }
+    const ModeBlocks blocks = checked_blocks(constants, mode);
+    const std::size_t entries = blocks.shading_width * calib::kChannels;
+    if (calibration.shading.size() != entries ||
+        calibration.ir_shading.size() != (mode.infrared ? entries : std::size_t{0})) {
+        throw std::invalid_argument("calibration: shading tables do not fit the mode");
+    }
+}
+
+void apply_calibration(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,
+                       const CalibrationConstants& constants, const CalibrationResult& calibration,
+                       const MotionTiming& timing)
+{
+    check_calibration(constants, calibration, calibration.mode);
+    apply(protocol, setup, constants, checked_blocks(constants, calibration.mode), calibration, timing);
 }
 
 void wait_for(genesys::Protocol& protocol, std::uint16_t address, std::uint8_t mask, bool set,
@@ -723,6 +784,7 @@ CalibrationResult calibrate(genesys::Protocol& protocol, const std::vector<Regis
     const GpioSnapshot gpio = save_gpio(protocol);
     try {
         CalibrationResult result = run(protocol, setup, constants, blocks, timing);
+        result.mode = mode;
         finish(protocol, gpio);
         return result;
     }

@@ -72,6 +72,9 @@ struct LevelStats {
 };
 
 struct CalibrationResult {
+    /// The mode it was measured for (ScanRequest::lines is not used). A scan
+    /// can reuse the calibration only in the same resolution, film and IR mode.
+    genesys::ScanRequest mode;
     std::array<int, calib::kChannels> first_zero_offsets{};
     calib::ChannelValues gain_levels{}; ///< p95 of the gain read at code 0
     std::array<std::uint8_t, calib::kChannels> gain_codes{};

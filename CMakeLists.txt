@@ -11,6 +11,7 @@ project(scan135
 option(SCAN135_WITH_LIBUSB          "Build the libusb based USB transport"         ON)
 option(SCAN135_WITH_TIFF            "Build the TIFF writer (needs zlib)"           ON)
 option(SCAN135_BUILD_TOOLS          "Build command line tools (needs libusb)"      ${PROJECT_IS_TOP_LEVEL})
+option(SCAN135_BUILD_EXAMPLES       "Build the example programs (needs libusb, zlib)" ${PROJECT_IS_TOP_LEVEL})
 option(SCAN135_BUILD_TESTS          "Build unit tests (fetches GoogleTest)"    ${PROJECT_IS_TOP_LEVEL})
 option(SCAN135_WARNINGS_AS_ERRORS   "Treat compiler warnings as errors"            OFF)
 option(SCAN135_ENABLE_HARDENING     "Enable compiler/linker hardening flags"       ON)
@@ -49,6 +50,13 @@ if(SCAN135_BUILD_TOOLS)
     add_subdirectory(tools)
 endif()
 
+if(SCAN135_BUILD_EXAMPLES)
+    if(NOT SCAN135_WITH_LIBUSB OR NOT SCAN135_WITH_TIFF)
+        message(FATAL_ERROR "SCAN135_BUILD_EXAMPLES requires SCAN135_WITH_LIBUSB and SCAN135_WITH_TIFF")
+    endif()
+    add_subdirectory(examples)
+endif()
+
 if(SCAN135_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
@@ -58,3 +66,17 @@ endif()
 # Install
 # ---------------------------------------------------------------------------
 install(DIRECTORY include/scan135 DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+# find_package(scan135) support: targets scan135::core, scan135::tiff, scan135::usb.
+include(CMakePackageConfigHelpers)
+set(SCAN135_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/scan135)
+install(EXPORT scan135Targets NAMESPACE scan135:: DESTINATION ${SCAN135_CMAKE_DIR})
+configure_package_config_file(cmake/scan135Config.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/scan135Config.cmake
+    INSTALL_DESTINATION ${SCAN135_CMAKE_DIR})
+write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/scan135ConfigVersion.cmake
+    COMPATIBILITY SameMinorVersion)  # 0.x: minor versions may break the API
+install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/scan135Config.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/scan135ConfigVersion.cmake
+    DESTINATION ${SCAN135_CMAKE_DIR})

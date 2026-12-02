@@ -3,6 +3,7 @@
 
 #include "scan135/config/device_config.hpp"
 #include "scan135/device/calibration.hpp"
+#include "scan135/device/line_sink.hpp"
 #include "scan135/genesys/protocol.hpp"
 #include "scan135/genesys/scan_plan.hpp"
 
@@ -29,11 +30,6 @@
 /// pushes it out at the front.
 namespace scan135::device {
 
-/// Receives each colour-aligned output line: pixel-interleaved 16-bit samples,
-/// R,G,B without IR and R,G,B,IR with IR (scan_channels()),
-/// geometry.output_pixels pixels (2400 dpi is read 3600 dpi wide and scaled
-/// down), mirrored if ScanOptions say so.
-using LineSink = std::function<void(const std::vector<std::uint16_t>& line)>;
 
 /// Receives every raw block as read from the scanner (optional, for debugging).
 using RawSink = std::function<void(const usb::Bytes& block)>;
@@ -90,6 +86,19 @@ struct ScanReport {
 ScanReport scan(genesys::Protocol& protocol, const std::vector<genesys::RegisterWrite>& setup,
                 const CalibrationConstants& constants, const genesys::ScanPlan& plan, const ScanOptions& options,
                 const MotionTiming& timing, const LineSink& sink, const RawSink& raw = {});
+
+/// The same scan with an earlier calibration instead of a new one: the lamp is
+/// switched on and given about two seconds, then the stored AFE settings and
+/// shading tables are written (no calibration reads, ~5 s faster). The Windows
+/// driver always calibrates; reuse it for scans shortly after one another.
+///
+/// Throws std::invalid_argument, before any device access, unless `calibration`
+/// comes from calibrate() or scan() in the plan's resolution, film and IR mode;
+/// otherwise as scan() above. ScanReport::calibration is `calibration`.
+ScanReport scan(genesys::Protocol& protocol, const std::vector<genesys::RegisterWrite>& setup,
+                const CalibrationConstants& constants, const CalibrationResult& calibration,
+                const genesys::ScanPlan& plan, const ScanOptions& options, const MotionTiming& timing,
+                const LineSink& sink, const RawSink& raw = {});
 
 } // namespace scan135::device
 

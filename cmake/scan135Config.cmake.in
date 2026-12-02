@@ -1,0 +1,16 @@
+@PACKAGE_INIT@
+
+# Dependencies of the installed (static) libraries.
+include(CMakeFindDependencyMacro)
+set(SCAN135_WITH_TIFF @SCAN135_WITH_TIFF@)
+set(SCAN135_WITH_LIBUSB @SCAN135_WITH_LIBUSB@)
+if(SCAN135_WITH_TIFF)
+    find_dependency(ZLIB)
+endif()
+if(SCAN135_WITH_LIBUSB AND NOT TARGET PkgConfig::LIBUSB)
+    find_dependency(PkgConfig)
+    pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/scan135Targets.cmake")
+check_required_components(scan135)

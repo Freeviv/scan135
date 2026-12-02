@@ -192,6 +192,48 @@ TEST_F(ScanTest, WaitsUntilTheHolderIsHome)
                 ElementsAre("RREG 101", "8C 10=0d", "8C 13=0d"));
 }
 
+TEST_F(ScanTest, ReusesACalibrationWithoutReadingAgain)
+{
+    queue_calibration();
+    queue_scan();
+    const ScanReport first = scan(protocol, setup, constants, plan, options, timing, sink);
+    EXPECT_EQ(first.calibration.mode.dpi, 600U);
+
+    // Second scan: only scan data is queued, so any calibration read would
+    // consume it and the scan would come out short.
+    scanner.log.clear();
+    scanner.reads[kRegStatus] = {0xD8, 0x9D};
+    lines.clear();
+    queue_scan();
+    std::vector<std::chrono::milliseconds> sleeps;
+    timing.sleep = [&sleeps](std::chrono::milliseconds ms) { sleeps.push_back(ms); };
+    const ScanReport second = scan(protocol, setup, constants, first.calibration, plan, options, timing, sink);
+
+    EXPECT_EQ(second.output_lines, plan.request.lines);
+    EXPECT_EQ(lines.size(), plan.request.lines);
+    EXPECT_EQ(second.calibration.gain_codes, first.calibration.gain_codes);
+    const std::string upload = "BULKHDR idx=0001 addr=10014000 len=" + std::to_string(10528);
+    EXPECT_EQ(std::count(scanner.log.begin(), scanner.log.end(), upload), 1); // the stored table, once
+    EXPECT_THAT(sleeps, Contains(std::chrono::milliseconds{2000}));            // lamp settle
+    EXPECT_EQ(last_lamp_write(), "WREG 003=00");
+}
+
+TEST_F(ScanTest, RefusesACalibrationOfAnotherModeBeforeTouchingTheDevice)
+{
+    queue_calibration();
+    queue_scan();
+    const ScanReport first = scan(protocol, setup, constants, plan, options, timing, sink);
+    scanner.log.clear();
+    const auto negative = genesys::plan_scan({600, genesys::FilmMode::Negative, false, 200});
+    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, first.calibration, negative, options, timing, sink)),
+                 std::invalid_argument);
+    CalibrationResult truncated = first.calibration;
+    truncated.shading.pop_back();
+    EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, truncated, plan, options, timing, sink)),
+                 std::invalid_argument);
+    EXPECT_TRUE(scanner.log.empty());
+}
+
 TEST_F(ScanTest, HolderStoppingBeforeHomeIsAnError)
 {
     // Full-holder 7200 dpi scan on the hardware (2026-12-02): the return ended at
@@ -250,8 +292,13 @@ protected:
         for (std::size_t i = 0; i < widths.size(); ++i) {
             scanner.bulk_responses[i] = doubled(scanner.bulk_responses[i], widths[i]);
         }
-        // Stream: even lines IR (all channels 7000 + x), odd lines visible
-        // (1000 * channel + x).
+        queue_ir_scan();
+    }
+
+    /// Stream: even lines IR (all channels 7000 + x), odd lines visible
+    /// (1000 * channel + x).
+    void queue_ir_scan()
+    {
         const std::size_t width = plan.geometry.transfer_pixels;
         std::size_t line = 0;
         while (line < plan.stream_lines) {
@@ -280,6 +327,26 @@ TEST_F(IrScanTest, DeliversRgbIrLines)
     EXPECT_EQ(lines[0][(5 * 4) + 2], 2005);
     EXPECT_EQ(lines[0][(5 * 4) + 3], 7005);
     EXPECT_EQ(report.status_home, 0xF8);
+}
+
+TEST_F(IrScanTest, ReusedCalibrationUploadsBothTablesAndSwitchesTheIrLedOn)
+{
+    const ScanReport first = scan(protocol, setup, constants, plan, options, timing, sink);
+    const auto first_line = lines.at(0);
+    scanner.log.clear();
+    scanner.reads[kRegStatus] = {0xD8, 0x9D};
+    lines.clear();
+    queue_ir_scan();
+    const ScanReport second = scan(protocol, setup, constants, first.calibration, plan, options, timing, sink);
+    EXPECT_EQ(second.output_lines, 200U);
+    ASSERT_EQ(lines.size(), 200U);
+    EXPECT_EQ(lines[0], first_line);
+    const auto count = [this](const std::string& line) {
+        return std::count(scanner.log.begin(), scanner.log.end(), line);
+    };
+    EXPECT_EQ(count("BULKHDR idx=0001 addr=10014000 len=10528"), 1); // IR table
+    EXPECT_EQ(count("BULKHDR idx=0001 addr=10034000 len=10528"), 1); // visible table
+    EXPECT_THAT(scanner.log, Contains("WREG 019=08"));               // IR exposure on
 }
 
 TEST_F(IrScanTest, ReadsBlocksOfHundredLines)

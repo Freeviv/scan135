@@ -32,6 +32,17 @@ void idle_clocks(genesys::Protocol& protocol);
                                                 const CalibrationConstants& constants, const genesys::ScanRequest& mode,
                                                 const MotionTiming& timing);
 
+/// Throws std::invalid_argument unless `calibration` was made for the
+/// resolution, film and IR setting of `mode` and its shading tables fit.
+void check_calibration(const CalibrationConstants& constants, const CalibrationResult& calibration,
+                       const genesys::ScanRequest& mode);
+
+/// The state run_calibration() ends in, from a stored calibration (no reads):
+/// lamp on, AFE gains and scan offsets, shading tables uploaded.
+void apply_calibration(genesys::Protocol& protocol, const std::vector<genesys::RegisterWrite>& setup,
+                       const CalibrationConstants& constants, const CalibrationResult& calibration,
+                       const MotionTiming& timing);
+
 /// Polls `address` every timing.poll_interval until (value & mask) is set or
 /// clear as requested; ProtocolError after 5 s.
 void wait_for(genesys::Protocol& protocol, std::uint16_t address, std::uint8_t mask, bool set,
