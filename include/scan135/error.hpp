@@ -66,6 +66,12 @@ private:
     std::size_t line_;
 };
 
+/** @brief An input file (e.g. a TIFF to post-process) is malformed or of an unsupported kind. */
+class FileFormatError : public Error {
+public:
+    using Error::Error;
+};
+
 }  // namespace scan135
 
 #endif  // SCAN135_ERROR_HPP

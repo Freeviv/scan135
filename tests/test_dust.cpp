@@ -1,0 +1,348 @@
+#include "scan135/image/dust.hpp"
+
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <functional>
+#include <random>
+#include <stdexcept>
+#include <vector>
+
+namespace scan135::image {
+namespace {
+
+constexpr Sample kFilmIr = 40000;
+
+/** @brief An RGBI test image, row-major. */
+struct Image {
+    std::size_t width{};
+    std::size_t height{};
+    std::vector<Line> lines; ///< R,G,B,IR per pixel
+
+    Image(std::size_t w, std::size_t h) : width(w), height(h), lines(h, Line(w * 4)) {}
+
+    [[nodiscard]] auto at(std::size_t x, std::size_t y, std::size_t c) -> Sample& { return lines[y][(x * 4) + c]; }
+    [[nodiscard]] auto at(std::size_t x, std::size_t y, std::size_t c) const -> Sample { return lines[y][(x * 4) + c]; }
+};
+
+/** @brief Smooth colour gradient on clean film (IR at kFilmIr everywhere). */
+auto gradient(std::size_t width, std::size_t height) -> Image
+{
+    Image image(width, height);
+    for (std::size_t y = 0; y < height; ++y) {
+        for (std::size_t x = 0; x < width; ++x) {
+            image.at(x, y, 0) = static_cast<Sample>(10000 + (200 * x));
+            image.at(x, y, 1) = static_cast<Sample>(20000 + (150 * y));
+            image.at(x, y, 2) = static_cast<Sample>(5000 + (100 * (x + y)));
+            image.at(x, y, 3) = kFilmIr;
+        }
+    }
+    return image;
+}
+
+/** @brief Darkens a disc in all channels: transmission @p t (0 = opaque). */
+void speck(Image& image, double cx, double cy, double radius, double t)
+{
+    for (std::size_t y = 0; y < image.height; ++y) {
+        for (std::size_t x = 0; x < image.width; ++x) {
+            if (std::hypot(static_cast<double>(x) - cx, static_cast<double>(y) - cy) <= radius) {
+                for (std::size_t c = 0; c < 4; ++c) {
+                    image.at(x, y, c) = static_cast<Sample>(std::lround(image.at(x, y, c) * t));
+                }
+            }
+        }
+    }
+}
+
+struct Result {
+    std::vector<Line> lines; ///< R,G,B per pixel
+    DustStats stats;
+
+    [[nodiscard]] auto at(std::size_t x, std::size_t y, std::size_t c) const -> Sample { return lines[y][(x * 3) + c]; }
+};
+
+auto run(const Image& image, const DustOptions& options) -> Result
+{
+    Result result;
+    DustRemover remover(image.width, options, [&result](const Line& line) { result.lines.push_back(line); });
+    for (const auto& line : image.lines) {
+        remover.push(line);
+    }
+    remover.finish();
+    result.stats = remover.stats();
+    return result;
+}
+
+auto small_options() -> DustOptions
+{
+    DustOptions options;
+    options.radius = 6;
+    options.search = 12;
+    options.grow = 1;
+    return options;
+}
+
+/** @brief Largest deviation of the result's R,G,B from @p expected over a rectangle. */
+auto max_error(const Result& result, const Image& expected, std::size_t x0, std::size_t y0, std::size_t x1,
+               std::size_t y1) -> int
+{
+    int worst = 0;
+    for (std::size_t y = y0; y <= y1; ++y) {
+        for (std::size_t x = x0; x <= x1; ++x) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                worst = std::max(worst, std::abs(int{result.at(x, y, c)} - int{expected.at(x, y, c)}));
+            }
+        }
+    }
+    return worst;
+}
+
+TEST(DustOptions, ScaleWithTheResolution)
+{
+    EXPECT_EQ(dust_options_for(600).radius, 7U);
+    EXPECT_EQ(dust_options_for(3600).radius, 43U);
+    EXPECT_EQ(dust_options_for(7200).radius, 85U);
+    EXPECT_EQ(dust_options_for(7200).search, 170U);
+    EXPECT_EQ(dust_options_for(600).grow, 1U);
+    EXPECT_EQ(dust_options_for(3600).grow, 3U);
+    EXPECT_EQ(dust_options_for(100).radius, 3U); // lower bound
+    EXPECT_THROW(static_cast<void>(dust_options_for(0)), std::invalid_argument);
+}
+
+TEST(DustRemover, CleanFilmPassesUnchanged)
+{
+    const Image image = gradient(60, 50);
+    const Result result = run(image, small_options());
+    ASSERT_EQ(result.lines.size(), 50U);
+    EXPECT_EQ(max_error(result, image, 0, 0, 59, 49), 0);
+    EXPECT_EQ(result.stats.pixels, 3000U);
+    EXPECT_EQ(result.stats.film, 3000U);
+    EXPECT_EQ(result.stats.defects, 0U);
+}
+
+TEST(DustRemover, FillsAnOpaqueSpotFromItsSurroundings)
+{
+    const Image clean = gradient(60, 50);
+    Image dirty = clean;
+    speck(dirty, 30, 25, 3, 0.0);
+    const Result result = run(dirty, small_options());
+    // The gradient is linear: the 1/distance mean of opposite neighbours is close.
+    EXPECT_LE(max_error(result, clean, 26, 21, 34, 29), 450); // < 1 % of full scale
+    EXPECT_EQ(max_error(result, clean, 0, 0, 59, 15), 0);     // away from the spot: untouched
+    EXPECT_GT(result.stats.filled, 20U);
+    EXPECT_EQ(result.stats.unresolved, 0U);
+}
+
+TEST(DustRemover, DividesOutAThinSpeck)
+{
+    const Image clean = gradient(60, 50);
+    Image dirty = clean;
+    speck(dirty, 20, 20, 4, 0.7);
+    const Result result = run(dirty, small_options());
+    EXPECT_LE(max_error(result, clean, 15, 15, 25, 25), 3); // rounding only
+    EXPECT_GT(result.stats.attenuated, 40U);
+    EXPECT_EQ(result.stats.filled, 0U);
+}
+
+TEST(DustRemover, FindsAScratchAlongTheWholeImage)
+{
+    const Image clean = gradient(60, 80);
+    Image dirty = clean;
+    for (std::size_t y = 0; y < 80; ++y) {
+        for (std::size_t x = 40; x < 42; ++x) {
+            for (std::size_t c = 0; c < 4; ++c) {
+                dirty.at(x, y, c) = 0;
+            }
+        }
+    }
+    const Result result = run(dirty, small_options());
+    EXPECT_LE(max_error(result, clean, 38, 0, 43, 79), 250);
+    EXPECT_EQ(result.stats.unresolved, 0U);
+}
+
+TEST(DustRemover, LeavesTheHolderAndLargeDarkAreasAlone)
+{
+    Image image = gradient(80, 60);
+    for (std::size_t y = 0; y < 60; ++y) {
+        for (std::size_t x = 0; x < 80; ++x) {
+            if (x < 20) { // holder: opaque in every channel
+                for (std::size_t c = 0; c < 4; ++c) {
+                    image.at(x, y, c) = 300;
+                }
+            }
+            else if (x >= 50 && y >= 20 && y < 50) { // a dense image area wider than the closing
+                image.at(x, y, 3) = kFilmIr / 2;
+            }
+        }
+    }
+    const Result result = run(image, small_options());
+    EXPECT_EQ(max_error(result, image, 0, 0, 79, 59), 0);
+    EXPECT_EQ(result.stats.defects, 0U);
+    EXPECT_EQ(result.stats.film, 60U * 60U);
+}
+
+TEST(DustRemover, SilverImageInTheIrChannelShowsAsAHighDefectFraction)
+{
+    // Silver black-and-white film: the picture itself blocks IR, fine detail everywhere.
+    Image image = gradient(64, 64);
+    for (std::size_t y = 0; y < 64; ++y) {
+        for (std::size_t x = 0; x < 64; ++x) {
+            if (((x / 3) + (y / 3)) % 2 == 0) {
+                image.at(x, y, 3) = kFilmIr / 3;
+            }
+        }
+    }
+    const Result result = run(image, small_options());
+    EXPECT_GT(result.stats.defect_fraction(), 0.3);
+}
+
+TEST(DustRemover, EmitsAfterItsDelayAndTheRestAtFinish)
+{
+    const Image image = gradient(10, 100);
+    std::size_t emitted = 0;
+    DustRemover remover(10, small_options(), [&emitted](const Line& line) {
+        EXPECT_EQ(line.size(), 30U);
+        ++emitted;
+    });
+    EXPECT_EQ(remover.delay(), (2U * 6U) + 1U + 12U);
+    for (std::size_t y = 0; y < 100; ++y) {
+        remover.push(image.lines[y]);
+        EXPECT_EQ(emitted, y + 1 > remover.delay() ? y + 1 - remover.delay() : 0U) << "after line " << y;
+    }
+    remover.finish();
+    EXPECT_EQ(emitted, 100U);
+}
+
+TEST(DustRemover, HandlesImagesShorterThanItsWindow)
+{
+    for (const std::size_t height : {std::size_t{1}, std::size_t{2}, std::size_t{7}}) {
+        const Image clean = gradient(30, height);
+        Image dirty = clean;
+        dirty.at(15, 0, 3) = 0; // one opaque pixel
+        for (std::size_t c = 0; c < 3; ++c) {
+            dirty.at(15, 0, c) = 0;
+        }
+        const Result result = run(dirty, small_options());
+        ASSERT_EQ(result.lines.size(), height);
+        EXPECT_LE(max_error(result, clean, 14, 0, 16, 0), 250) << "height " << height;
+    }
+}
+
+/**
+ * @brief Brute-force reference of steps 1 to 3 without filling (opaque = 0,
+ * IR never 0), straight from the definitions in dust.hpp.
+ */
+auto reference(const Image& image, const DustOptions& o) -> std::vector<Line>
+{
+    const auto w = static_cast<long>(image.width);
+    const auto h = static_cast<long>(image.height);
+    const auto r = static_cast<long>(o.radius);
+    const auto g = static_cast<long>(o.grow);
+    const auto window = [&](const std::function<double(long, long)>& f, long x, long y, long rad, bool maximum) {
+        double best = maximum ? -1e300 : 1e300;
+        for (long yy = std::max(0L, y - rad); yy <= std::min(h - 1, y + rad); ++yy) {
+            for (long xx = std::max(0L, x - rad); xx <= std::min(w - 1, x + rad); ++xx) {
+                best = maximum ? std::max(best, f(xx, yy)) : std::min(best, f(xx, yy));
+            }
+        }
+        return best;
+    };
+    const auto ir = [&](long x, long y) {
+        return static_cast<double>(image.at(static_cast<std::size_t>(x), static_cast<std::size_t>(y), 3));
+    };
+    std::vector<double> dilated(static_cast<std::size_t>(w * h));
+    for (long y = 0; y < h; ++y) {
+        for (long x = 0; x < w; ++x) {
+            dilated[static_cast<std::size_t>((y * w) + x)] = window(ir, x, y, r, true);
+        }
+    }
+    std::vector<double> clean(dilated.size());
+    for (long y = 0; y < h; ++y) {
+        for (long x = 0; x < w; ++x) {
+            clean[static_cast<std::size_t>((y * w) + x)] = window(
+                [&](long xx, long yy) { return dilated[static_cast<std::size_t>((yy * w) + xx)]; }, x, y, r, false);
+        }
+    }
+    const auto defect = [&](long x, long y) {
+        const double c = clean[static_cast<std::size_t>((y * w) + x)];
+        return c >= o.min_film_level && ir(x, y) < o.threshold * c ? 1.0 : 0.0;
+    };
+    std::vector<Line> out(image.height, Line(image.width * 3));
+    for (long y = 0; y < h; ++y) {
+        for (long x = 0; x < w; ++x) {
+            const double c = clean[static_cast<std::size_t>((y * w) + x)];
+            const bool masked = window(defect, x, y, g, true) > 0.0 && c >= o.min_film_level;
+            const double t = std::min(1.0, ir(x, y) / c);
+            for (std::size_t ch = 0; ch < 3; ++ch) {
+                const double v = image.at(static_cast<std::size_t>(x), static_cast<std::size_t>(y), ch);
+                out[static_cast<std::size_t>(y)][(static_cast<std::size_t>(x) * 3) + ch] =
+                    static_cast<Sample>(std::lround(masked ? std::min(65535.0, v / t) : v));
+            }
+        }
+    }
+    return out;
+}
+
+TEST(DustRemover, StreamingFiltersMatchABruteForceReference)
+{
+    std::mt19937 random(12345); // NOLINT(cert-msc32-c,cert-msc51-cpp): reproducible on purpose
+    std::uniform_int_distribution<int> film(30000, 42000);
+    std::uniform_int_distribution<int> colour(0, 50000);
+    std::uniform_int_distribution<int> dark(1000, 25000);
+    std::uniform_int_distribution<int> chance(0, 99);
+    for (const std::size_t radius : {std::size_t{1}, std::size_t{3}, std::size_t{5}}) {
+        Image image(23, 41);
+        for (std::size_t y = 0; y < image.height; ++y) {
+            for (std::size_t x = 0; x < image.width; ++x) {
+                for (std::size_t c = 0; c < 3; ++c) {
+                    image.at(x, y, c) = static_cast<Sample>(colour(random));
+                }
+                const int roll = chance(random);
+                int ir = film(random);
+                if (roll < 8) {
+                    ir = dark(random); // dust
+                }
+                else if (roll < 12) {
+                    ir = 500; // no film (below min_film_level)
+                }
+                image.at(x, y, 3) = static_cast<Sample>(ir);
+            }
+        }
+        DustOptions options;
+        options.radius = radius;
+        options.grow = radius == 1 ? 0 : 2;
+        options.search = 4;
+        options.opaque = 0.0;
+        EXPECT_EQ(run(image, options).lines, reference(image, options)) << "radius " << radius;
+    }
+}
+
+TEST(DustRemover, RefusesBadUse)
+{
+    const auto noop = [](const Line&) {};
+    DustOptions bad = small_options();
+    EXPECT_THROW(DustRemover(0, small_options(), noop), std::invalid_argument);
+    bad.radius = 0;
+    EXPECT_THROW(DustRemover(10, bad, noop), std::invalid_argument);
+    bad = small_options();
+    bad.threshold = 1.5;
+    EXPECT_THROW(DustRemover(10, bad, noop), std::invalid_argument);
+    bad = small_options();
+    bad.opaque = 0.9; // above the threshold
+    EXPECT_THROW(DustRemover(10, bad, noop), std::invalid_argument);
+    EXPECT_THROW(DustRemover(10, small_options(), nullptr), std::invalid_argument);
+
+    DustRemover remover(10, small_options(), noop);
+    EXPECT_THROW(remover.push(Line(30)), std::invalid_argument); // RGB only
+    remover.finish();
+    EXPECT_THROW(remover.push(Line(40)), std::logic_error);
+    EXPECT_THROW(remover.finish(), std::logic_error);
+}
+
+} // namespace
+} // namespace scan135::image

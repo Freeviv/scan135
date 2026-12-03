@@ -15,6 +15,7 @@ add_library(scan135_core
     image/holder_code.cpp
     image/line_aligner.cpp
     image/mirror.cpp
+    image/dust.cpp
     device/power_on.cpp
     device/holder.cpp
     device/events.cpp
@@ -36,12 +37,12 @@ install(TARGETS scan135_core EXPORT scan135Targets
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 # ---------------------------------------------------------------------------
-# scan135_tiff: 16-bit TIFF writer (deflate via zlib).
+# scan135_tiff: 16-bit TIFF writer and reader (deflate via zlib).
 # ---------------------------------------------------------------------------
 if(SCAN135_WITH_TIFF)
     find_package(ZLIB REQUIRED)
 
-    add_library(scan135_tiff image/tiff_writer.cpp)
+    add_library(scan135_tiff image/tiff_writer.cpp image/tiff_reader.cpp)
     add_library(scan135::tiff ALIAS scan135_tiff)
 
     target_link_libraries(scan135_tiff

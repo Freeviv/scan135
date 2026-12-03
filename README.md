@@ -91,6 +91,7 @@ test), so no capture files are needed.
 ./build/debug/tools/scan135ctl scan path/to/Scanapi_07b3_1436.ini scans/out.ppm 2400 --dpi 2400 --negative   # 1 inch
 ./build/debug/tools/scan135ctl eject   # push it out again (motor)
 ./build/debug/tools/scan135ctl to-tiff scans/out.ppm scans/out.tif --dpi 600   # convert an older PPM scan
+./build/debug/tools/scan135ctl dust scans/out.tif scans/clean.tif   # IR dust removal (RGBI in, RGB out)
 ```
 
 The file name chooses the format: `.tif`/`.tiff` writes a 16-bit TIFF (deflate level 1
@@ -119,6 +120,7 @@ Device access without root: install `packaging/udev/60-scan135.rules` to
 5. ~~Calibration (AFE offset/gain, shading) and a first 600 dpi scan~~ (`scan135ctl calibrate` / `scan`)
 6. ~~All resolutions, IR, negative film~~ (600–7200 dpi; gray modes not yet)
 7. ~~16-bit TIFF output~~ (RGB/RGBI, deflate)
+8. IR dust removal (`scan135ctl dust`; colour film only; not yet tried on a colour scan)
 
 Open hardware questions are tracked at the end of [NOTES.md](NOTES.md#open-questions-need-hardware).
 

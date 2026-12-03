@@ -24,6 +24,11 @@
 //   scan135ctl to-tiff <in.ppm> <out.tif> [--dpi N]
 //                                          convert a 16-bit PPM scan (plus <in>.ir.pgm if present,
 //                                          giving RGBI) to TIFF; works without the scanner
+//   scan135ctl dust <in.tif> <out.tif> [--force] [--radius N]
+//                                          remove dust and scratches from an RGBI scan using its IR
+//                                          channel; writes RGB. Refuses (and writes nothing) if the
+//                                          IR channel follows the image (silver black-and-white film)
+//                                          unless --force; works without the scanner
 //   scan135ctl eject                       push the film holder out (moves the motor)
 //
 // init, load, feed, eject, calibrate and scan change the device state; everything else only reads.
@@ -38,6 +43,8 @@
 #include "scan135/error.hpp"
 #include "scan135/genesys/protocol.hpp"
 #include "scan135/genesys/scan_geometry.hpp"
+#include "scan135/image/dust.hpp"
+#include "scan135/image/tiff_reader.hpp"
 #include "scan135/image/tiff_writer.hpp"
 #include "scan135/usb/libusb_transport.hpp"
 #include "scan135/util/text.hpp"
@@ -53,6 +60,7 @@
 #include <array>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -85,6 +93,7 @@ void print_usage()
                  "  scan135ctl scan <model.ini> <out.tif|out.ppm> [lines, default 10 inches] [--dpi N] [--negative]"
                  " [--ir]\n"
                  "  scan135ctl to-tiff <in.ppm> <out.tif> [--dpi N]\n"
+                 "  scan135ctl dust <in.tif> <out.tif> [--force] [--radius N]\n"
                  "  scan135ctl eject\n";
 }
 
@@ -677,6 +686,71 @@ auto open_pnm(const std::string& path, std::string_view magic) -> PnmInput
     return in;
 }
 
+/**
+ * @brief More defect pixels than this (share of the film area) means the IR
+ * channel shows the picture, not dust: colour film stays far below.
+ */
+constexpr double kMaxDefectFraction = 0.02;
+
+auto cmd_dust(const std::string& in_path, const std::string& out_path, bool force, std::size_t radius) -> int
+{
+    namespace img = scan135::image;
+    if (!is_tiff_path(out_path)) {
+        throw std::invalid_argument("the output name must end in .tif or .tiff: " + out_path);
+    }
+    if (std::filesystem::exists(out_path) && std::filesystem::equivalent(in_path, out_path)) {
+        throw std::invalid_argument("input and output are the same file");
+    }
+    std::ifstream in(in_path, std::ios::binary);
+    if (!in) {
+        throw std::runtime_error("cannot open " + in_path);
+    }
+    img::TiffReader reader(in);
+    const img::TiffInfo info = reader.info();
+    if (info.channels != 4) {
+        throw std::runtime_error(in_path + " has no IR channel (scan with --ir)");
+    }
+    if (info.dpi == 0 && radius == 0) {
+        throw std::runtime_error(in_path + " has no resolution; give --radius");
+    }
+    img::DustOptions options = img::dust_options_for(info.dpi == 0 ? 600 : info.dpi);
+    if (radius != 0) {
+        options.radius = radius;
+        options.search = 2 * radius;
+    }
+    std::cout << "dust removal: " << info.width << " x " << info.height << " at " << info.dpi
+              << " dpi, defects up to ~" << 2 * options.radius << " px wide" << '\n'
+              << std::flush;
+
+    {
+        const auto out = make_output(out_path, info.width, info.height, 3, info.dpi);
+        img::DustRemover remover(info.width, options, [&out](const img::Line& line) { out->write_line(line); });
+        img::Line line;
+        while (reader.read_line(line)) {
+            remover.push(line);
+        }
+        remover.finish();
+        out->finish();
+
+        const img::DustStats& s = remover.stats();
+        const auto percent = [&s](std::uint64_t n) {
+            return s.film == 0 ? 0.0 : 100.0 * static_cast<double>(n) / static_cast<double>(s.film);
+        };
+        std::cout << std::fixed << std::setprecision(3) << "film " << s.film << " px, defects " << s.defects << " ("
+                  << percent(s.defects) << " %): corrected " << s.attenuated << ", filled " << s.filled
+                  << ", left " << s.unresolved << '\n';
+        if (s.defect_fraction() > kMaxDefectFraction && !force) {
+            std::filesystem::remove(out_path);
+            std::cerr << std::fixed << std::setprecision(1) << "error: " << percent(s.defects)
+                      << " % of the film counts as defect: the IR channel follows the picture (silver "
+                         "black-and-white film or Kodachrome?). Nothing written; --force writes it anyway.\n";
+            return kExitError;
+        }
+        std::cout << "wrote " << out->files() << '\n';
+    }
+    return kExitOk;
+}
+
 auto cmd_to_tiff(const std::string& in_path, const std::string& out_path, unsigned dpi) -> int
 {
     if (!is_tiff_path(out_path)) {
@@ -790,6 +864,27 @@ auto run(const std::vector<std::string>& args) -> int
     }
     if (command == "to-tiff" && args.size() == 5 && args[3] == "--dpi") {
         return cmd_to_tiff(args[1], args[2], parse_dpi(args[4]));
+    }
+    if (command == "dust" && args.size() >= 3) {
+        bool force = false;
+        std::size_t radius = 0;
+        bool ok = true;
+        for (std::size_t i = 3; i < args.size(); ++i) {
+            if (args[i] == "--force") {
+                force = true;
+            }
+            else if (args[i] == "--radius" && i + 1 < args.size()) {
+                const auto value = scan135::util::parse_unsigned(args[++i], 10, 1000);
+                ok = ok && value.has_value() && *value > 0;
+                radius = value.value_or(0);
+            }
+            else {
+                ok = false;
+            }
+        }
+        if (ok) {
+            return cmd_dust(args[1], args[2], force, radius);
+        }
     }
     if (command == "dump-config" && args.size() == 3) {
         return cmd_dump_config(args[1], args[2]);

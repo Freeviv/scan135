@@ -55,7 +55,7 @@ As a subproject, scan135 builds only its libraries: tools, examples and tests
 |---|---|---|
 | `scan135::core` | `Scanner`, protocol, model-file parser, scan planning, calibration, scan, image processing | none |
 | `scan135::usb` | `usb::open_scanner()`, `usb::LibusbTransport`; the only code that touches the OS | `scan135::core`, libusb-1.0 |
-| `scan135::tiff` | `image::TiffWriter` (16-bit TIFF, deflate) | `scan135::core`, zlib |
+| `scan135::tiff` | `image::TiffWriter`, `image::TiffReader` (16-bit TIFF, deflate) | `scan135::core`, zlib |
 
 `SCAN135_WITH_LIBUSB` and `SCAN135_WITH_TIFF` (both on) switch the last two off.
 
@@ -274,6 +274,38 @@ tiff.finish();                     // writes the directory; without it the file 
 - `write_line()` throws if a line has the wrong length or too many lines come;
   `finish()` throws unless exactly `height` lines were written.
 
+`image::TiffReader` (same target) reads such files back line by line, for
+post-processing: little-endian classic TIFF or BigTIFF, 16-bit chunky samples in
+strips, uncompressed or deflate. Other layouts throw `FileFormatError`.
+
+## Dust removal
+
+`image::DustRemover` removes dust and scratches from RGBI scans (`--ir`) using the IR
+channel, as a streaming filter: RGBI lines in, cleaned RGB lines out, a few hundred
+lines of memory even at 7200 dpi.
+
+```cpp
+scan135::image::DustRemover remover(width, scan135::image::dust_options_for(dpi),
+                                    [&](const scan135::image::Line& rgb) { tiff.write_line(rgb); });
+// ... remover.push(rgbi_line) for every line (e.g. as the scan's LineSink) ...
+remover.finish();                                  // emits the last lines
+if (remover.stats().defect_fraction() > 0.02) {    // IR shows the picture: see below
+}
+```
+
+How it works (details in `dust.hpp`): a morphological closing of the IR channel
+gives the clean film level, filling dark features up to about 0.6 mm wide (dust,
+scratches of any length) but keeping large ones (holder, frame edges). Pixels clearly
+below it are defects. Thin specks (IR still at least 50 %) are corrected by dividing
+R, G and B by the IR loss, which keeps the image under them; opaque ones are filled
+from the nearest clean pixels. `scan135ctl dust in.tif out.tif` applies it to a
+saved RGBI TIFF.
+
+It only works on film whose image is transparent to IR: colour negatives, slides
+and chromogenic black-and-white film. In silver black-and-white film (and
+Kodachrome) the picture itself blocks IR; the defect fraction then comes out at tens
+of percent, and `scan135ctl dust` refuses to write the result.
+
 ## Reusing a calibration
 
 Every `scan(request, sink)` calibrates first, as the Windows driver always does. For
@@ -301,10 +333,11 @@ Errors are exceptions (`error.hpp`):
 | `scan135::UsbError` (`code()`) | a USB transfer failed, device missing or busy |
 | `scan135::ProtocolError` | unexpected device answer, timeouts, wrong device state ("not initialised", "motor is running", "no film holder inside", "the holder stopped before reaching home") |
 | `scan135::ConfigError` (`line()`) | malformed model file, missing values, mode not in the model file |
+| `scan135::FileFormatError` | `TiffReader`: not a TIFF, unsupported layout, damaged strip |
 | `std::invalid_argument` | invalid request (unsupported dpi, line count), calibration of another mode — thrown before the device is touched |
 | `std::runtime_error` | calibration finds no light |
 
-The three device exceptions derive from `scan135::Error`.
+These four derive from `scan135::Error`.
 
 What the library guarantees on errors:
 
@@ -402,7 +435,8 @@ Scans with a reused calibration have not run on the scanner yet.
 - No preview scan and no partial scans: a scan always starts at the holder head, and
   `lines` sets how far it goes. Single frames have to be cut from the result (holder
   layouts: `FilmSetting.ini` of the Windows software).
-- No dust removal from the IR channel; the IR channel is delivered as measured.
+- Dust removal (`image::DustRemover`) is tested on synthetic images only so far, not
+  yet on a colour film scan.
 - Negative inversion and colour correction are up to the application.
 - Linux only so far; the libusb transport should work on macOS and Windows (with
   WinUSB) but has not been tried there.
