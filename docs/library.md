@@ -43,7 +43,7 @@ target_link_libraries(my_app PRIVATE scan135::usb scan135::tiff)
 include(FetchContent)
 FetchContent_Declare(scan135
     GIT_REPOSITORY <url of this repository>
-    GIT_TAG        <commit hash>)
+    GIT_TAG        v0.1.0-beta.1)   # a release tag, or a commit hash
 FetchContent_MakeAvailable(scan135)   # or: add_subdirectory(path/to/scan135)
 target_link_libraries(my_app PRIVATE scan135::usb scan135::tiff)
 ```
@@ -58,6 +58,11 @@ As a subproject, scan135 builds only its libraries: tools, examples and tests
 | `scan135::tiff` | `image::TiffWriter`, `image::TiffReader` (16-bit TIFF, deflate) | `scan135::core`, zlib |
 
 `SCAN135_WITH_LIBUSB` and `SCAN135_WITH_TIFF` (both on) switch the last two off.
+
+`scan135/version.hpp` gives the version the program was built against
+(`scan135::kVersion`, e.g. `"0.1.0-beta.1"`, and `kVersionMajor/Minor/Patch`). While
+the major version is 0, a new minor version may change the API: `find_package(scan135 0.1)`
+accepts 0.1.x only.
 
 **Device access:** a program needs read/write access to the USB device. Install
 `packaging/udev/60-scan135.rules` to `/etc/udev/rules.d/`; desktop users get access

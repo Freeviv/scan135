@@ -5,6 +5,11 @@ project(scan135
     DESCRIPTION "Native driver library for the Plustek OpticFilm 135i film scanner"
     LANGUAGES CXX)
 
+# Pre-release suffix of this version ("" for a final release); the git tag is v<version><suffix>.
+set(SCAN135_VERSION_SUFFIX "-beta.1")
+set(SCAN135_VERSION_FULL "${PROJECT_VERSION}${SCAN135_VERSION_SUFFIX}")
+configure_file(cmake/version.hpp.in ${PROJECT_BINARY_DIR}/include/scan135/version.hpp @ONLY)
+
 # ---------------------------------------------------------------------------
 # Options
 # ---------------------------------------------------------------------------
@@ -92,6 +97,7 @@ endif()
 # Install
 # ---------------------------------------------------------------------------
 install(DIRECTORY include/scan135 DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES ${PROJECT_BINARY_DIR}/include/scan135/version.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/scan135)
 
 # find_package(scan135) support: targets scan135::core, scan135::tiff, scan135::usb.
 include(CMakePackageConfigHelpers)

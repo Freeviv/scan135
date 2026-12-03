@@ -4,13 +4,11 @@ C++17 library to drive the Plustek OpticFilm 135i film scanner (USB `07b3:1436`)
 without the vendor software. Linux first; the USB layer uses libusb, so macOS
 and Windows (with WinUSB) are possible. Reverse-engineering notes: [NOTES.md](NOTES.md).
 
-> **Status: work in progress — it cannot scan yet.** The USB protocol, the
-> scanner's model file, scan planning (registers per resolution/mode/holder) and
-> the image post-processing are decoded and unit tested against USB captures of
-> the Windows driver. On the real scanner, register access and the power-on
-> initialisation, holder handling, calibration and a first 600 dpi colour scan work
-> (`scan135ctl init` / `load` / `scan` / `eject`). Other resolutions, IR and negative
-> film come next; see [Roadmap](#roadmap).
+> **Status: beta (0.1.0-beta.1).** Initialisation, holder handling, calibration and
+> scans at 600–7200 dpi (positive/negative, with or without infrared) work on the
+> real scanner, as do 16-bit TIFF output, IR dust removal and frame splitting.
+> Linux only so far; colour negative film is untried. Changes and known limitations:
+> [CHANGELOG.md](CHANGELOG.md).
 
 ## Layout
 
@@ -19,7 +17,7 @@ and Windows (with WinUSB) are possible. Reverse-engineering notes: [NOTES.md](NO
 | `include/scan135/` | public headers |
 | `src/genesys/` | Genesys GL12x USB protocol (`Protocol`), register model (`RegisterSet`), scan geometry and planning |
 | `src/config/` | parser for the vendor model file (`RegistryIni`) and mode resolution (`DeviceConfig`) |
-| `src/image/` | line alignment, IR/visible toggle assembly, resampling, holder-code detection, TIFF writer |
+| `src/image/` | line alignment, IR/visible toggle assembly, resampling, holder-code detection, TIFF writer and reader, dust removal, frame splitting |
 | `src/device/` | device-level sequences on top of the protocol (power-on, holder feed/eject, events, calibration, scan) |
 | `src/usb/` | libusb transport (`LibusbTransport`); the only code touching the OS |
 | `tools/scan135ctl.cpp` | diagnostics CLI |

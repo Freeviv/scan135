@@ -28,6 +28,7 @@ add_library(scan135::core ALIAS scan135_core)
 
 target_include_directories(scan135_core PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 scan135_configure_target(scan135_core)
 

@@ -35,6 +35,7 @@
 //                                          empty windows are skipped unless --all, --list only
 //                                          prints them; works without the scanner
 //   scan135ctl eject                       push the film holder out (moves the motor)
+//   scan135ctl version                     print the library version
 //
 // init, load, feed, eject, calibrate and scan change the device state; everything else only reads.
 
@@ -54,6 +55,7 @@
 #include "scan135/image/tiff_writer.hpp"
 #include "scan135/usb/libusb_transport.hpp"
 #include "scan135/util/text.hpp"
+#include "scan135/version.hpp"
 
 #include <cctype>
 #include <chrono>
@@ -102,7 +104,8 @@ void print_usage()
                  "  scan135ctl to-tiff <in.ppm> <out.tif> [--dpi N]\n"
                  "  scan135ctl dust <in.tif> <out.tif> [--force] [--radius N] [--threshold 0.92]\n"
                  "  scan135ctl split <in.tif> <prefix> [--list] [--all] [--inset 0.2]\n"
-                 "  scan135ctl eject\n";
+                 "  scan135ctl eject\n"
+                 "  scan135ctl version\n";
 }
 
 auto hex(unsigned value, std::size_t width) -> std::string
@@ -1012,6 +1015,10 @@ auto run(const std::vector<std::string>& args) -> int
         if (ok) {
             return cmd_dust(args[1], args[2], force, radius, threshold);
         }
+    }
+    if (command == "version" && args.size() == 1) {
+        std::cout << "scan135 " << scan135::kVersion << '\n';
+        return kExitOk;
     }
     if (command == "split" && args.size() >= 3) {
         bool list_only = false;

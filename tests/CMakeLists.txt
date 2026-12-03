@@ -33,7 +33,8 @@ add_executable(scan135_tests
     test_scan.cpp
     test_scanner.cpp
     test_dust.cpp
-    test_frames.cpp)
+    test_frames.cpp
+    test_version.cpp)
 
 target_link_libraries(scan135_tests PRIVATE
     scan135::core
