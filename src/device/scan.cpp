@@ -230,7 +230,7 @@ auto run_scan(genesys::Protocol& protocol, const genesys::ScanPlan& plan, const 
         report.output_lines = output_lines;
         protocol.end_scan();
         report.status_after = protocol.read_register(kRegStatus);
-        detail::finish_session(protocol, gpio, false); // clocks stay at the scan value while the holder returns
+        detail::finish_session(protocol, gpio, detail::SessionEnd::HolderReturning);
     }
     catch (...) {
         try {
@@ -245,21 +245,22 @@ auto run_scan(genesys::Protocol& protocol, const genesys::ScanPlan& plan, const 
         }
         throw;
     }
-    // As the Windows driver: lamp off and GPIOs restored while the holder is
-    // still travelling back (AGOHOME); then wait until it is home. Only then the
-    // clocks go idle: switching them during the return stopped it at 7200 dpi.
+    // Lamp off while the holder is still travelling back (AGOHOME); clocks and
+    // GPIOs only once it is home. Restoring the GPIO state of a holder that was
+    // inside at init() (0x33 = 8E, 0x32 bit 1 set) during the return stopped it
+    // early (2026-12-03); the clocks stay at the scan value as in the Windows driver.
     try {
         report.status_home = wait_for_holder_home(protocol, timing).status;
     }
     catch (...) {
         try {
-            detail::idle_clocks(protocol);
+            detail::finish_return(protocol, gpio);
         }
         catch (...) { // NOLINT(bugprone-empty-catch): report the original error
         }
         throw;
     }
-    detail::idle_clocks(protocol);
+    detail::finish_return(protocol, gpio);
     return report;
 }
 

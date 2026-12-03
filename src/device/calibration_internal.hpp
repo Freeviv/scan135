@@ -15,15 +15,21 @@ using GpioSnapshot = std::array<std::uint8_t, 4>;
 
 [[nodiscard]] auto save_gpio_state(genesys::Protocol& protocol) -> GpioSnapshot;
 
-/**
- * @brief Lamp off, shutter bit cleared, GPIO restored, and with `idle_clocks` the
- * clocks idle (0x8C = 0x0D). Pass false while the holder still travels home
- * after a scan and call idle_clocks() once it is there.
- */
-void finish_session(genesys::Protocol& protocol, const GpioSnapshot& gpio, bool idle_clocks = true);
+/** @brief How far finish_session() goes. */
+enum class SessionEnd : std::uint8_t {
+    Complete,        ///< also clocks idle and GPIOs restored
+    HolderReturning, ///< clocks and GPIOs untouched: the holder still travels home after a scan
+};
 
-/** @brief Clocks idle (0x8C wIndex 0x10/0x13 = 0x0D), as after the power-on. */
-void idle_clocks(genesys::Protocol& protocol);
+/**
+ * @brief Lamp off, shutter bit cleared; with SessionEnd::Complete also the clocks
+ * idle (0x8C = 0x0D) and the GPIOs restored. After a scan pass
+ * SessionEnd::HolderReturning and call finish_return() once the holder is home.
+ */
+void finish_session(genesys::Protocol& protocol, const GpioSnapshot& gpio, SessionEnd end = SessionEnd::Complete);
+
+/** @brief The rest of finish_session() once the holder is home: clocks idle, GPIOs restored. */
+void finish_return(genesys::Protocol& protocol, const GpioSnapshot& gpio);
 
 /**
  * @brief The calibration without the closing finish_session(): the lamp stays on,

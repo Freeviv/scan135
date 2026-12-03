@@ -36,7 +36,9 @@ constexpr std::uint8_t kStandbyBit = 0x80;         // INI StandbyReg = 0x31,0x80
 constexpr std::uint8_t kLoaderGpioBit = 0x02;      // INI LoaderHomeSensorReg = 0x32,0x02
 constexpr std::uint8_t kLoaderInterruptBit = 0x01; // INI LoaderInterruptReg = 0x32,0x01,1
 constexpr std::uint8_t kGpioDirectionValue = 0xFC;
-constexpr std::uint8_t kGpioEnableValue = 0x8E;
+constexpr std::uint8_t kGpioEnableValue = 0x8E;  // no holder
+constexpr std::uint8_t kGpioEnableHolder = 0x0E; // holder inside, as after a feed
+constexpr std::uint16_t kRegGpio3A = 0x3A;
 
 constexpr auto low_byte(unsigned value) noexcept
 {
@@ -138,6 +140,17 @@ auto power_on(genesys::Protocol& protocol, const PowerOnPlan& plan) -> PowerOnRe
     set_bits(protocol, kRegGpioOutputs, kLoaderInterruptBit);
 
     report.gpio_inputs = protocol.read_register(kRegGpioInputs);
+    if ((report.gpio_inputs & kGpioHolderAbsent) == 0) {
+        // A holder stayed inside over the power cycle: leave the GPIOs as a feed
+        // does (holder.cpp), not in the "no holder" state above. A scan from the
+        // "no holder" state did not return home (2026-12-03, NOTES.md). The
+        // Windows driver was never recorded attaching with a holder inside.
+        clear_bits(protocol, kRegGpioOutputs, kLoaderGpioBit);
+        protocol.write_register(kRegGpioDirection, kGpioDirectionValue);
+        protocol.write_register(kRegGpio3A, 0x00);
+        protocol.write_register(kRegGpioDirection, kGpioDirectionValue);
+        protocol.write_register(kRegGpioEnable, kGpioEnableHolder);
+    }
     return report;
 }
 

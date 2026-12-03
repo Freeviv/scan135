@@ -204,6 +204,25 @@ TEST_F(CalibrationTest, DataTimeoutStopsWithLampOff)
     EXPECT_EQ(last_lamp_write(), "WREG 003=00");
 }
 
+TEST_F(CalibrationTest, DataTimeoutReportsRegistersBeforeLampOff)
+{
+    scanner.reads[kRegStatus] = {0xD8, 0xC9}; // open question C: engine started, no data
+    scanner.reads[0x100] = {0xF2};
+    scanner.reads[0x002] = {0x00};
+    try {
+        static_cast<void>(calibrate(protocol, setup, constants, mode, timing));
+        FAIL() << "no timeout";
+    }
+    catch (const ProtocolError& e) {
+        const std::string message = e.what();
+        EXPECT_THAT(message, HasSubstr("timeout waiting for image data"));
+        EXPECT_THAT(message, HasSubstr("100=f2 101=c9"));
+        EXPECT_THAT(message, HasSubstr("002=00"));
+        EXPECT_THAT(message, HasSubstr("102=??")); // unreadable registers do not hide the timeout
+    }
+    EXPECT_EQ(last_lamp_write(), "WREG 003=00");
+}
+
 TEST_F(CalibrationTest, RefusesBeforePowerOn)
 {
     scanner.reads[kRegStatus] = {0x40};

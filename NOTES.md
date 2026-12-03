@@ -434,6 +434,18 @@ gives nearly the same values as the recorded session.
   scan then returned home (0xF8, holder home confirmed by the user), 560 s in total (the return ~15 s). FEEDFSH
   itself seems to mean "the scan's feed ran to its end" (0xF5 right after end-scan in recording00, set during the
   return in recording01), not "home".
+  **Real cause (2026-12-03)**: the same early stop (0xD8, ~10 cm out at the back, 21 ejects to recover) happened at
+  **1800 dpi** in the first scan after a power cycle with the holder left inside. In that state `init` (power-on)
+  leaves the **"no holder" GPIO state** (0x33 = 8E, 0x32 bit 1 = `LoaderHomeSensorReg` set), while a feed leaves
+  0x33 = 0E and 0x32 bit 1 clear. `scan()` restored its start snapshot of 0x3A/0x36/0x33/0x32 right after end-scan,
+  i.e. during the AGOHOME return: after a feed that changes nothing, after init-with-holder it switches the loader
+  home-sensor line and stops the return. The 12-02 full-holder run was also the first scan after "power cycle + init
+  with the holder inside"; its verification run most likely started from a freshly fed holder, so the clock change
+  was not the actual fix (kept anyway: the Windows driver does not switch the clocks there either). Fix: `scan()`
+  restores clocks **and** GPIOs only once the holder is home, and `power_on()` leaves the feed's GPIO state when
+  0x31 shows a holder (the Windows driver was never recorded attaching with a holder inside). **Verified on the
+  hardware**: load, power cycle, init (0x33 = 0E, 0x32 = 05), 600 dpi scan of 4000 lines → home 0xF8, holder inside
+  (user).
 
 ## Scan (600 dpi colour, no IR; IR and other modes see Calibration) → `device::scan()`, `scan135ctl scan`
 Sequence after the calibration, lamp still on (recording01/full_size_no_ir): `plan_scan()` registers (geometry,
@@ -479,7 +491,7 @@ Film holder frame layout in mm (4-frame mounted slide holder = Type0, 6-frame st
 2. ~~Full init / calibration / scan sequence~~ → **largely answered** by the captures (section above). Init uses the
    `write_0x8c` clock variant. Image format, buttons and colour-line offset at 600 dpi: answered.
 
-- **C. Calibration hang (2026-12-02, not reproduced)**: the first `scan --dpi 7200` of a session, right after
+- **C. Calibration hang (2026-12-02; again 2026-12-03)**: the first `scan --dpi 7200` of a session, right after
   `load`, with the **release build** (never used on the hardware before), hung in the first calibration probe read:
   no data within 5 s, then status stuck at **0xC9** (scanning, BUFEMPTY, no lamp) although 0x01 was back at 0x22 and
   0x8D had been sent; `calibrate` then refused ("motor is running"). Only a power cycle cleared it. After the power
@@ -488,6 +500,16 @@ Film holder frame layout in mm (4-frame mounted slide holder = Type0, 6-frame st
   −27/−22/−27 debug), so the first read may start before something has settled. To check: a settle delay before the
   first acquisition (what does the Windows driver wait there?), and a recovery path for a hung read (0x101 stuck
   with MOTORENB) other than a power cycle.
+  **Second occurrence (2026-12-03, debug build)**: a scan sweep (one `load`, then one `scan` process per mode) ran
+  600 pos+IR, 600 neg, 1200 pos, 1200 neg+IR, 1800 pos+IR fine (each home 0xF8); the next process, `scan --dpi 2400
+  --negative`, hung in its first calibration read in the same way. So the build type is not the cause. State read
+  afterwards (after the error path had switched the lamp off): 0x101 = C9 (MOTORENB), **0x100 = F2** (bit 1, SANE
+  GL124 MOTMFLG, set; idle is F0), 0x102..0x105 = 0 (no data), 0x01 = 22, 0x02 = 00, 0x0F = 00, 0x1D = 00,
+  0x2B = 03 (probe value), 0x3D..0x3F = 00 00 01, 0x31 = F7, 0x32 = 35, 0x33 = 0E. The engine apparently waits in
+  the one-step feed of the read. Both hangs came in a new process after another one had uploaded its own slope
+  tables (`load`, then an 1800 dpi IR scan), at a high resolution (7200, 2400); calibration itself uploads none.
+  Hypothesis, untested. A calibration timeout now reports these registers in its message, read before anything is
+  switched off.
 
 Still open — to record or check (USBPcap with full snaplen, **plus a `scan_sequence.txt` per recording**):
 - ~~**A. First hardware run of our code**~~ → **done 2026-11-29** (Linux, via udev `GROUP="plugdev"`; `uaccess` gives

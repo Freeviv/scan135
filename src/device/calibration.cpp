@@ -8,7 +8,9 @@
 #include "scan135/util/text.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -224,6 +226,37 @@ auto all_channels(int value) -> std::array<int, calib::kChannels>
     return {value, value, value};
 }
 
+/**
+ * @brief Registers read into the message of a timeout, before anything is
+ * switched off: status, data counters, the read's control and motor registers
+ * (open question C in NOTES.md, a read that never delivers data).
+ */
+constexpr std::array<std::uint16_t, 19> kTimeoutDiagnostics{0x100, 0x101, 0x102, 0x103, 0x104, 0x105, 0x001,
+                                                            0x002, 0x003, 0x004, 0x005, 0x00F, 0x01D, 0x02B,
+                                                            0x031, 0x032, 0x03D, 0x03E, 0x03F};
+
+/**
+ * @brief "100=f2 101=c9 …" for the timeout message; a register that cannot be
+ * read shows as "??" (the device may be gone).
+ */
+auto diagnostic_registers(genesys::Protocol& protocol) -> std::string
+{
+    std::string text;
+    for (const std::uint16_t address : kTimeoutDiagnostics) {
+        if (!text.empty()) {
+            text += ' ';
+        }
+        text += util::to_hex(address, 3) + '=';
+        try {
+            text += util::to_hex(protocol.read_register(address), 2);
+        }
+        catch (const std::exception&) {
+            text += "??";
+        }
+    }
+    return text;
+}
+
 void wait_until(genesys::Protocol& protocol, std::uint16_t address, std::uint8_t mask, bool set,
                 const MotionTiming& timing, const char* what)
 {
@@ -233,7 +266,8 @@ void wait_until(genesys::Protocol& protocol, std::uint16_t address, std::uint8_t
             return;
         }
         if (waited >= kDataTimeout) {
-            throw ProtocolError(std::string("calibration: timeout waiting for ") + what);
+            throw ProtocolError(std::string("calibration: timeout waiting for ") + what +
+                                " (registers: " + diagnostic_registers(protocol) + ')');
         }
         timing.sleep(timing.poll_interval);
     }
@@ -327,12 +361,21 @@ void write_idle_clocks(genesys::Protocol& protocol)
     protocol.write_0x8c(k8cIndexClock2, k8cClockIdle);
 }
 
+void restore_gpio(genesys::Protocol& protocol, const GpioSnapshot& gpio)
+{
+    for (std::size_t i = 0; i < kGpioRegisters.size(); ++i) {
+        protocol.write_register(kGpioRegisters[i], gpio[i]);
+    }
+}
+
 /**
- * @brief Lamp off, shutter closed, GPIOs restored; clocks idle unless the holder is
- * still travelling (AGOHOME after a scan): the Windows driver leaves them at the
- * scan value then, and switching them stopped the return at 7200 dpi (NOTES.md).
+ * @brief Lamp off, shutter closed; with SessionEnd::Complete also clocks idle and
+ * GPIOs restored. While the holder still travels home (AGOHOME after a scan)
+ * both stay as they are: the Windows driver never switches the clocks then, and
+ * restoring the "no holder" GPIO state that init() leaves stopped the return
+ * (NOTES.md, holder return).
  */
-void finish(genesys::Protocol& protocol, const GpioSnapshot& gpio, bool idle_clocks = true)
+void finish(genesys::Protocol& protocol, const GpioSnapshot& gpio, detail::SessionEnd end = detail::SessionEnd::Complete)
 {
     protocol.write_register(kRegLamp, kLampOff);
     protocol.write_register(kRegScanControl, kScanIdleShading);
@@ -340,11 +383,9 @@ void finish(genesys::Protocol& protocol, const GpioSnapshot& gpio, bool idle_clo
                             static_cast<std::uint8_t>(protocol.read_register(kRegShutter) & ~unsigned{kShutterBit}));
     protocol.write_register(kRegLamp, kLampPulse);
     protocol.write_register(kRegLamp, kLampIdle);
-    if (idle_clocks) {
+    if (end == detail::SessionEnd::Complete) {
         write_idle_clocks(protocol);
-    }
-    for (std::size_t i = 0; i < kGpioRegisters.size(); ++i) {
-        protocol.write_register(kGpioRegisters[i], gpio[i]);
+        restore_gpio(protocol, gpio);
     }
 }
 
@@ -671,14 +712,15 @@ auto save_gpio_state(genesys::Protocol& protocol) -> GpioSnapshot
     return save_gpio(protocol);
 }
 
-void finish_session(genesys::Protocol& protocol, const GpioSnapshot& gpio, bool idle_clocks)
+void finish_session(genesys::Protocol& protocol, const GpioSnapshot& gpio, SessionEnd end)
 {
-    finish(protocol, gpio, idle_clocks);
+    finish(protocol, gpio, end);
 }
 
-void idle_clocks(genesys::Protocol& protocol)
+void finish_return(genesys::Protocol& protocol, const GpioSnapshot& gpio)
 {
     write_idle_clocks(protocol);
+    restore_gpio(protocol, gpio);
 }
 
 auto run_calibration(genesys::Protocol& protocol, const std::vector<RegisterWrite>& setup,

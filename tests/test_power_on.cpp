@@ -18,6 +18,7 @@ namespace scan135::device {
 namespace {
 
 using test::FakeScanner;
+using ::testing::ElementsAre;
 using ::testing::ElementsAreArray;
 
 class PowerOnTest : public ::testing::Test {
@@ -77,6 +78,27 @@ TEST_F(PowerOnTest, FollowsRecordedSequence)
     EXPECT_EQ(report.status_at_attach, 0x40);
     EXPECT_EQ(report.status, 0xD0);
     EXPECT_EQ(report.gpio_inputs, 0xFF);
+}
+
+TEST_F(PowerOnTest, HolderInsideLeavesTheGpiosAsAfterAFeed)
+{
+    // 2026-12-03: power cycle with the holder inside; the "no holder" GPIO state
+    // (0x33 = 8E, 0x32 bit 1 set) made the next scan's return stop early.
+    answer_like_recording();
+    scanner.reads[kRegGpioInputs] = {0xFE, 0x7E, 0xF7};
+    scanner.reads[0x32] = {0x03, 0x05, 0x03, 0x07};
+    const PowerOnReport report = power_on(protocol, plan);
+    EXPECT_EQ(report.gpio_inputs, 0xF7);
+    EXPECT_THAT(std::vector<std::string>(scanner.log.end() - 6, scanner.log.end()),
+                ElementsAre("RREG 032", "WREG 032=05", "WREG 036=fc", "WREG 03a=00", "WREG 036=fc", "WREG 033=0e"));
+}
+
+TEST_F(PowerOnTest, NoHolderKeepsTheIdleGpioState)
+{
+    answer_like_recording(); // 0x31 = FF at the end: no holder
+    static_cast<void>(power_on(protocol, plan));
+    EXPECT_EQ(scanner.log.back(), "RREG 031");
+    EXPECT_THAT(scanner.log, ::testing::Not(::testing::Contains("WREG 033=0e")));
 }
 
 TEST_F(PowerOnTest, GpioWritesPreserveInputBits)

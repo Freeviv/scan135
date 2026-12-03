@@ -181,19 +181,23 @@ TEST_F(ScanTest, WaitsUntilTheHolderIsHome)
     const ScanReport report = scan(protocol, setup, constants, plan, options, timing, sink);
     EXPECT_EQ(report.status_after, 0xD5);
     EXPECT_EQ(report.status_home, 0xF8);
-    // The lamp goes off and the GPIOs are restored first, then 0x101 is polled.
-    const auto restore = std::find(scanner.log.rbegin(), scanner.log.rend(), "WREG 032=8f");
-    ASSERT_NE(restore, scanner.log.rend());
-    EXPECT_EQ(std::count(scanner.log.rbegin(), restore, std::string("RREG 101")), 3); // D1, F1, F8
-    // The clocks go idle only once the holder is home (as the Windows driver,
-    // which leaves them during the return; switching them stopped it at 7200 dpi).
+    // The lamp goes off at once; 0x101 is polled while the holder returns
+    // (D1, F1, F8). Only then the clocks go idle (as the Windows driver, which
+    // leaves them during the return) and the GPIOs are restored: restoring the
+    // state init() leaves with a holder inside stopped the return (2026-12-03).
     const auto end_scan = std::find(scanner.log.rbegin(), scanner.log.rend(), "OUT 008d/0000");
     ASSERT_NE(end_scan, scanner.log.rend());
-    EXPECT_EQ(std::count_if(scanner.log.rbegin() + 2, end_scan,
-                            [](const std::string& line) { return line.rfind("8C ", 0) == 0; }),
+    const auto home_poll = std::find(scanner.log.rbegin(), end_scan, "RREG 101");
+    ASSERT_NE(home_poll, end_scan);
+    EXPECT_EQ(std::count(home_poll, end_scan, std::string("RREG 101")), 4); // after the scan, D1, F1, F8
+    EXPECT_EQ(std::count_if(home_poll, end_scan,
+                            [](const std::string& line) {
+                                return line.rfind("8C ", 0) == 0 || line.rfind("WREG 032", 0) == 0 ||
+                                       line.rfind("WREG 033", 0) == 0;
+                            }),
               0);
-    EXPECT_THAT(std::vector<std::string>(scanner.log.end() - 3, scanner.log.end()),
-                ElementsAre("RREG 101", "8C 10=0d", "8C 13=0d"));
+    EXPECT_THAT(std::vector<std::string>(home_poll.base(), scanner.log.end()),
+                ElementsAre("8C 10=0d", "8C 13=0d", "WREG 03a=00", "WREG 036=fc", "WREG 033=0e", "WREG 032=8f"));
 }
 
 TEST_F(ScanTest, ReusesACalibrationWithoutReadingAgain)
@@ -252,7 +256,8 @@ TEST_F(ScanTest, HolderStoppingBeforeHomeIsAnError)
     catch (const ProtocolError& e) {
         EXPECT_THAT(e.what(), HasSubstr("before reaching home"));
     }
-    EXPECT_EQ(scanner.log.back(), "8C 13=0d"); // clocks idle even then
+    EXPECT_THAT(scanner.log, Contains("8C 13=0d")); // clocks idle even then
+    EXPECT_EQ(scanner.log.back(), "WREG 032=8f");    // and the GPIOs restored
 }
 
 TEST_F(ScanTest, HolderNotReturningIsAnError)
@@ -264,8 +269,10 @@ TEST_F(ScanTest, HolderNotReturningIsAnError)
     timing.home_timeout = std::chrono::milliseconds{30};
     EXPECT_THROW(static_cast<void>(scan(protocol, setup, constants, plan, options, timing, sink)), ProtocolError);
     EXPECT_EQ(last_lamp_write(), "WREG 003=00");
-    EXPECT_THAT(std::vector<std::string>(scanner.log.end() - 3, scanner.log.end()),
-                ElementsAre("WREG 002=20", "8C 10=0d", "8C 13=0d")); // motor off, then clocks idle
+    // Motor off, then clocks idle and GPIOs restored.
+    EXPECT_THAT(std::vector<std::string>(scanner.log.end() - 7, scanner.log.end()),
+                ElementsAre("WREG 002=20", "8C 10=0d", "8C 13=0d", "WREG 03a=00", "WREG 036=fc", "WREG 033=0e",
+                            "WREG 032=8f"));
 }
 
 /** @brief Every line twice: toggle reads hold an IR and a visible line per line. */
