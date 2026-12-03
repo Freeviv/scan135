@@ -29,6 +29,11 @@
 //                                          channel; writes RGB. Refuses (and writes nothing) if the
 //                                          IR channel follows the image (silver black-and-white film)
 //                                          unless --force; works without the scanner
+//   scan135ctl split <in.tif> <prefix> [--list] [--all] [--inset MM]
+//                                          find the frames of a whole-holder scan and write each to
+//                                          <prefix>_<n>.tif (n = window, from the top), all channels;
+//                                          empty windows are skipped unless --all, --list only
+//                                          prints them; works without the scanner
 //   scan135ctl eject                       push the film holder out (moves the motor)
 //
 // init, load, feed, eject, calibrate and scan change the device state; everything else only reads.
@@ -44,6 +49,7 @@
 #include "scan135/genesys/protocol.hpp"
 #include "scan135/genesys/scan_geometry.hpp"
 #include "scan135/image/dust.hpp"
+#include "scan135/image/frames.hpp"
 #include "scan135/image/tiff_reader.hpp"
 #include "scan135/image/tiff_writer.hpp"
 #include "scan135/usb/libusb_transport.hpp"
@@ -51,6 +57,7 @@
 
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -94,6 +101,7 @@ void print_usage()
                  " [--ir]\n"
                  "  scan135ctl to-tiff <in.ppm> <out.tif> [--dpi N]\n"
                  "  scan135ctl dust <in.tif> <out.tif> [--force] [--radius N] [--threshold 0.92]\n"
+                 "  scan135ctl split <in.tif> <prefix> [--list] [--all] [--inset 0.2]\n"
                  "  scan135ctl eject\n";
 }
 
@@ -692,6 +700,116 @@ auto open_pnm(const std::string& path, std::string_view magic) -> PnmInput
  */
 constexpr double kMaxDefectFraction = 0.02;
 
+/** @brief Parses a decimal number in [min, max], the whole text. */
+auto parse_double(const std::string& text, double min, double max) -> std::optional<double>
+{
+    std::size_t used = 0;
+    double value = 0.0;
+    try {
+        value = std::stod(text, &used);
+    }
+    catch (const std::logic_error&) { // invalid_argument, out_of_range
+        return std::nullopt;
+    }
+    if (used != text.size() || value < min || value > max || std::isnan(value)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+auto holder_name(scan135::image::HolderType type) -> const char*
+{
+    switch (type) {
+    case scan135::image::HolderType::FilmStrip:
+        return "film strip holder";
+    case scan135::image::HolderType::MountedSlide:
+        return "mounted-slide holder";
+    case scan135::image::HolderType::Unknown:
+        break;
+    }
+    return "unknown holder";
+}
+
+auto cmd_split(const std::string& in_path, const std::string& prefix, bool list_only, bool all, double inset) -> int
+{
+    namespace img = scan135::image;
+    if (is_tiff_path(prefix)) {
+        throw std::invalid_argument("give a prefix, not a file name: frames go to <prefix>_<n>.tif");
+    }
+    const auto open = [&in_path](std::ifstream& in) {
+        in.open(in_path, std::ios::binary);
+        if (!in) {
+            throw std::runtime_error("cannot open " + in_path);
+        }
+    };
+    std::ifstream in;
+    open(in);
+    img::TiffReader reader(in);
+    const img::TiffInfo info = reader.info();
+    if (info.dpi == 0) {
+        throw std::runtime_error(in_path + " has no resolution");
+    }
+    img::FrameOptions options;
+    options.inset_mm = inset;
+    img::FrameFinder finder(info.width, info.channels, info.dpi, options);
+    img::Line line;
+    while (reader.read_line(line)) {
+        finder.push(line);
+    }
+    const img::FrameLayout layout = finder.finish();
+    in.close();
+
+    std::cout << holder_name(layout.holder) << ", " << layout.frames.size() << " windows" << '\n';
+    std::vector<img::Frame> cut;
+    std::vector<std::string> paths;
+    const double mm = 25.4 / info.dpi;
+    for (std::size_t i = 0; i < layout.frames.size(); ++i) {
+        const img::Frame& f = layout.frames[i];
+        const std::string path = prefix + "_" + std::to_string(i + 1) + ".tif";
+        std::cout << std::fixed << std::setprecision(1) << "  " << i + 1 << ": " << f.width << " x " << f.height
+                  << " px (" << static_cast<double>(f.width) * mm << " x " << static_cast<double>(f.height) * mm
+                  << " mm) at " << f.x << ", " << f.y << (f.empty ? ", empty" : "");
+        if (!f.empty || all) {
+            cut.push_back(f);
+            paths.push_back(path);
+            if (!list_only) {
+                std::cout << " -> " << path;
+            }
+        }
+        std::cout << '\n';
+    }
+    if (layout.frames.empty()) {
+        std::cerr << "error: no frames found\n";
+        return kExitError;
+    }
+    if (list_only || cut.empty()) {
+        return kExitOk;
+    }
+
+    open(in);
+    img::TiffReader again(in);
+    std::unique_ptr<ImageOutput> out;
+    std::size_t current = cut.size();
+    img::FrameSplitter splitter(info.width, info.channels, cut, [&](std::size_t frame, const img::Line& part) {
+        if (frame != current) {
+            if (out) {
+                out->finish();
+            }
+            current = frame;
+            out = make_output(paths[frame], cut[frame].width, cut[frame].height, info.channels, info.dpi);
+        }
+        out->write_line(part);
+    });
+    while (again.read_line(line)) {
+        splitter.push(line);
+    }
+    if (out) {
+        out->finish();
+    }
+    std::cout << "wrote " << cut.size() << " frames" << '\n';
+    return kExitOk;
+}
+
 auto cmd_dust(const std::string& in_path, const std::string& out_path, bool force, std::size_t radius,
               std::optional<double> threshold) -> int
 {
@@ -879,17 +997,8 @@ auto run(const std::vector<std::string>& args) -> int
                 force = true;
             }
             else if (args[i] == "--threshold" && i + 1 < args.size()) {
-                const std::string& text = args[++i];
-                std::size_t used = 0;
-                double value = 0.0;
-                try {
-                    value = std::stod(text, &used);
-                }
-                catch (const std::logic_error&) { // invalid_argument, out_of_range
-                    used = 0;
-                }
-                ok = ok && used == text.size() && value > 0.0 && value <= 1.0;
-                threshold = value;
+                threshold = parse_double(args[++i], 0.01, 1.0);
+                ok = ok && threshold.has_value();
             }
             else if (args[i] == "--radius" && i + 1 < args.size()) {
                 const auto value = scan135::util::parse_unsigned(args[++i], 10, 1000);
@@ -902,6 +1011,30 @@ auto run(const std::vector<std::string>& args) -> int
         }
         if (ok) {
             return cmd_dust(args[1], args[2], force, radius, threshold);
+        }
+    }
+    if (command == "split" && args.size() >= 3) {
+        bool list_only = false;
+        bool all = false;
+        std::optional<double> inset = 0.2;
+        bool ok = true;
+        for (std::size_t i = 3; i < args.size(); ++i) {
+            if (args[i] == "--list") {
+                list_only = true;
+            }
+            else if (args[i] == "--all") {
+                all = true;
+            }
+            else if (args[i] == "--inset" && i + 1 < args.size()) {
+                inset = parse_double(args[++i], 0.0, 5.0);
+                ok = ok && inset.has_value();
+            }
+            else {
+                ok = false;
+            }
+        }
+        if (ok) {
+            return cmd_split(args[1], args[2], list_only, all, inset.value_or(0.2));
         }
     }
     if (command == "dump-config" && args.size() == 3) {

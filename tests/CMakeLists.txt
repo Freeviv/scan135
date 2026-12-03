@@ -32,7 +32,8 @@ add_executable(scan135_tests
     test_calibration_recorded.cpp
     test_scan.cpp
     test_scanner.cpp
-    test_dust.cpp)
+    test_dust.cpp
+    test_frames.cpp)
 
 target_link_libraries(scan135_tests PRIVATE
     scan135::core

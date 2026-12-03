@@ -189,6 +189,10 @@ TiffReader::TiffReader(std::istream& in) : in_(&in)
     else {
         fail("not a TIFF file");
     }
+    if (ifd == 0) {
+        // TiffWriter fills in the IFD offset when it closes the file
+        fail("no image directory: the file was never finished (scan interrupted?)");
+    }
 
     // The IFD: entry count, entries.
     const unsigned count_size = info_.big_tiff ? 8 : 2;

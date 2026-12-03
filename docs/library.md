@@ -242,8 +242,8 @@ application.
 - **Levels:** shading puts open light (no film) at the model file's `PIXELGAIN`,
   above 65535, so empty holder windows clip at 65535 on purpose; film lies below.
 - **Orientation:** line 0 is above the holder head; the code holes and frames
-  follow. `image::read_holder_code()` / `classify_holder()` identify the holder type
-  (strip or slide holder) from the first lines.
+  follow. Lines are mirrored so pictures read the right way round. `image::read_holder_code()` /
+  `classify_holder()` identify the holder type (strip or slide holder) from the first lines.
 
 Widths for positive film: 864 px (600 dpi), 1728, 2592, 3456, 5184, 10368 px (7200 dpi);
 negative film is slightly wider (876 px at 600 dpi).
@@ -312,6 +312,43 @@ It only works on film whose image is transparent to IR: colour negatives, slides
 and chromogenic black-and-white film. In silver black-and-white film (and
 Kodachrome) the picture itself blocks IR; the defect fraction then comes out at tens
 of percent, and `scan135ctl dust` refuses to write the result.
+
+## Splitting frames
+
+`image::FrameFinder` finds the frames of a whole-holder scan; `image::FrameSplitter`
+cuts them out. Both stream, so the finder needs one pass over the scan and the
+splitter a second:
+
+```cpp
+scan135::image::FrameFinder finder(width, channels, dpi);
+for (const auto& line : scan) {                       // first pass
+    finder.push(line);
+}
+const scan135::image::FrameLayout layout = finder.finish();   // holder type, frames
+std::vector<scan135::image::Frame> frames;
+for (const auto& f : layout.frames) {
+    if (!f.empty) {
+        frames.push_back(f);
+    }
+}
+scan135::image::FrameSplitter splitter(width, channels, frames,
+    [&](std::size_t frame, const scan135::image::Line& line) { /* frames[frame] gets line */ });
+for (const auto& line : scan) {                       // second pass
+    splitter.push(line);
+}
+```
+
+The finder keeps only a 200 dpi brightness map (about 4 MB for a whole holder at any
+resolution). It reads the holder type from the code holes and then looks for the
+straight, full-width edges between the dark holder and its windows: for the strip
+holder a rigid grid of 6 windows (36.0 x 24.1 mm, 37.9 mm pitch), for the slide holder
+each mount opening by itself. Frames come out accurate to about 0.13 mm and shrunk by
+`FrameOptions::inset_mm` (0.2 mm) to keep the holder edge out; a window with no film
+in it is marked `empty`. `scan135ctl split scan.tif out/frame` writes
+`out/frame_1.tif` and so on (`--list` only prints the frames, `--all` keeps empty ones).
+
+Frames are cut as they lie in the holder: rotating them (portrait frames, slides put
+in upside down) is up to the application.
 
 ## Reusing a calibration
 
@@ -394,7 +431,7 @@ to them.
 | `device` | `device/holder.hpp` | `holder_present()`, `holder_at_entrance()`, `feed_holder()`, `eject_holder()` |
 | `device` | `device/calibration.hpp` | `calibrate()`, `calibration_constants()`, `calibration_setup_registers()` |
 | `device` | `device/scan.hpp` | `scan()` (with or without a stored calibration), `model_file_mode()`, `scan_options()` |
-| `image` | `image/holder_code.hpp`, `image/line_aligner.hpp`, … | holder type, channel alignment, resampling |
+| `image` | `image/holder_code.hpp`, `image/line_aligner.hpp`, `image/frames.hpp`, … | holder type, channel alignment, resampling, frames |
 
 What `Scanner::scan()` does with them, for a mode `request`:
 
@@ -440,8 +477,9 @@ Scans with a reused calibration have not run on the scanner yet.
 ## Limitations
 
 - No preview scan and no partial scans: a scan always starts at the holder head, and
-  `lines` sets how far it goes. Single frames have to be cut from the result (holder
-  layouts: `FilmSetting.ini` of the Windows software).
+  `lines` sets how far it goes. Single frames are cut from the result afterwards
+  (`image::FrameFinder`), tried on the strip holder (B&W negatives, 600-3600 dpi) and
+  the slide holder (2400 dpi, with and without IR).
 - Dust removal (`image::DustRemover`) is tried on one colour slide scan (2400 dpi) so
   far, not yet on colour negatives or at other resolutions.
 - Negative inversion and colour correction are up to the application.

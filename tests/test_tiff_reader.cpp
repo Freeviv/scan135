@@ -112,6 +112,24 @@ TEST(TiffReader, RefusesOtherFiles)
     refuses(std::string("II\x2a\0\xff\xff\xff\x7f", 8));      // IFD beyond the end
 }
 
+TEST(TiffReader, NamesAnUnfinishedFile)
+{
+    // What a writer leaves behind when it never gets to finish(): IFD offset 0.
+    TiffFormat format;
+    format.width = 8;
+    format.height = 8;
+    std::string file = write_file(format, test_lines(8, 8, 3));
+    file.replace(4, 4, std::string(4, '\0'));
+    std::istringstream in(file, std::ios::binary);
+    try {
+        const TiffReader reader(in);
+        FAIL() << "no exception";
+    }
+    catch (const FileFormatError& e) {
+        EXPECT_THAT(e.what(), ::testing::HasSubstr("never finished"));
+    }
+}
+
 TEST(TiffReader, RefusesATruncatedFile)
 {
     TiffFormat format;

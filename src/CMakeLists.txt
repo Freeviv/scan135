@@ -16,6 +16,7 @@ add_library(scan135_core
     image/line_aligner.cpp
     image/mirror.cpp
     image/dust.cpp
+    image/frames.cpp
     device/power_on.cpp
     device/holder.cpp
     device/events.cpp

@@ -260,6 +260,11 @@ files; contents inferred.
   position. → `image::read_holder_code()` / `classify_holder()`, validated on all four recording03 scans (the
   negative scan was made with the empty slide holder). `FilmSetting.ini`'s HoleWid 4.2 / HoleCenter 8.47 don't match
   these measurements; they are probably in another reference frame.
+  **Since the horizontal mirror (bc8ff12) scan output is mirrored**: the line start, and hole 0, is at the right edge,
+  and the holder head's bright cut-out corner (~5.7 mm wide, ~14 mm high) is at the left. Until 2026-12-03
+  `read_holder_code()` measured from the left of mirrored lines and read the corner as hole 0 and holes 3..1 as
+  1..3 - right for these two holders by luck (strip: corner + 3 holes = 1111; slide: corner only = 1000, its real
+  hole never looked at). Fixed to measure from the right edge.
 - Register 0x5E differs between runs only because it holds the last AFE data byte written.
 
 ### Library state after recording03
@@ -489,6 +494,26 @@ Scan: 4 colour slides in the slide holder, 2400 dpi positive + IR (`scans/slides
   1) smeared it into blocks; with the density rule (> 25 % defects within the
   radius -> divide) it is removed and the detail stays.
 - Result: 1.0 % defects, 111465 px divided, 213760 filled, 0 left.
+
+## Frame layout of the holders (measured 2026-12-03) → `image::FrameFinder`
+
+From the sweep scans (strip holder, B&W negatives, 600-3600 dpi, positive and negative mode) and the colour slide
+scan (slide holder, 2400 dpi), in output orientation:
+- Feed position repeats within ~0.25 mm between loads, modes and resolutions.
+- **Strip holder windows:** 6, 24.1 x 35.4..36.0 mm, x 5.5 mm (positive) / 6.0 mm (negative mode, 0.5 mm wider
+  scan line) from the left, first top 21.6 mm below the holder's top edge, pitch 37.85..37.97 mm - matches
+  `FilmSetting.ini` FilmHei 36.02 + GapSize 1.90 = 37.92. Inside a window the strip shows its own edges (clear base
+  between frames, ~2 mm above the window bottom, the strongest falling edge there), so a free edge search fails;
+  a rigid 6-window grid fit works on every scan.
+- **Holder vs film levels:** holder ~930 (positive mode) / ~1060 (with IR); dense B&W negative areas 1000-1500, as
+  dark as the holder per pixel. Edges across the whole window width still show.
+- **Slide holder:** mount openings 22.7 x 34.8 mm (ActualFilmWidth/Height 23.52 x 34.70), x ~6.1 mm, tops 27.1 /
+  90.1 / 152.9 / 214.8 mm (slots ~62.6 mm apart, mounts with ~0.5 mm play). Inside the opening a ~0.5 mm black film
+  border (visible ~1800 vs holder ~920) precedes the picture: without IR the border-to-picture step is the stronger
+  edge; with IR the border is transparent. Taking the outermost step within 1.5 mm gives the same frames with and
+  without IR (within 0.13 mm).
+- Slides with IR: the brightest channel (IR, ~53000) is ~80 % of open light, so "empty window" uses green only.
+- `scans/sweep/1800_pos_ir.tif` is unfinished (IFD offset 0 in the header: the writer never closed it).
 
 ## Per-model config: `Scanapi_07b3_1436.ini` (gold mine — reuse at runtime)
 - `"0"=hex:` default ASIC register table (reg,val pairs); `"114"`,`"115"` etc. = individual regs;
