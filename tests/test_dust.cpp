@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -138,8 +139,9 @@ TEST(DustRemover, FillsAnOpaqueSpotFromItsSurroundings)
     EXPECT_EQ(result.stats.unresolved, 0U);
 }
 
-TEST(DustRemover, DividesOutAThinSpeck)
+TEST(DustRemover, DividesOutAWideShallowSmudge)
 {
+    // A disc of radius 4 covers about half of the 13 x 13 density window: dense.
     const Image clean = gradient(60, 50);
     Image dirty = clean;
     speck(dirty, 20, 20, 4, 0.7);
@@ -147,6 +149,38 @@ TEST(DustRemover, DividesOutAThinSpeck)
     EXPECT_LE(max_error(result, clean, 15, 15, 25, 25), 3); // rounding only
     EXPECT_GT(result.stats.attenuated, 40U);
     EXPECT_EQ(result.stats.filled, 0U);
+}
+
+TEST(DustRemover, FillsAnIsolatedFaintSpeckInsteadOfDividing)
+{
+    // Small and only 30 % dark: on the 135i its blurred IR footprint is wider
+    // and shallower than in the visible channels, so division would leave a ring.
+    const Image clean = gradient(60, 50);
+    Image dirty = clean;
+    speck(dirty, 30, 25, 1, 0.7);
+    const Result result = run(dirty, small_options());
+    EXPECT_GT(result.stats.filled, 4U);
+    EXPECT_EQ(result.stats.attenuated, 0U);
+    EXPECT_LE(max_error(result, clean, 27, 22, 33, 28), 450);
+}
+
+TEST(DustRemover, IgnoresDipsSmallerThanTheMinimumDrop)
+{
+    // Dense film (IR 6000): a 20 % dip is only 1200 counts, IR noise territory.
+    Image image = gradient(60, 50);
+    for (auto& line : image.lines) {
+        for (std::size_t x = 0; x < 60; ++x) {
+            line[(x * 4) + 3] = 6000;
+        }
+    }
+    image.at(30, 25, 3) = 4800;
+    Result result = run(image, small_options());
+    EXPECT_EQ(result.stats.defects, 0U);
+    EXPECT_EQ(max_error(result, image, 0, 0, 59, 49), 0);
+    DustOptions sensitive = small_options();
+    sensitive.min_drop = 1000;
+    result = run(image, sensitive);
+    EXPECT_GT(result.stats.defects, 0U);
 }
 
 TEST(DustRemover, FindsAScratchAlongTheWholeImage)
@@ -233,55 +267,104 @@ TEST(DustRemover, HandlesImagesShorterThanItsWindow)
     }
 }
 
-/**
- * @brief Brute-force reference of steps 1 to 3 without filling (opaque = 0,
- * IR never 0), straight from the definitions in dust.hpp.
- */
+/** @brief Brute-force reference of the whole method, straight from the definitions in dust.hpp. */
 auto reference(const Image& image, const DustOptions& o) -> std::vector<Line>
 {
     const auto w = static_cast<long>(image.width);
     const auto h = static_cast<long>(image.height);
     const auto r = static_cast<long>(o.radius);
-    const auto g = static_cast<long>(o.grow);
-    const auto window = [&](const std::function<double(long, long)>& f, long x, long y, long rad, bool maximum) {
-        double best = maximum ? -1e300 : 1e300;
+    const auto idx = [w](long x, long y) { return static_cast<std::size_t>((y * w) + x); };
+    const auto window = [&](const std::function<double(long, long)>& f, long x, long y, long rad, int mode) {
+        // mode: 1 maximum, -1 minimum, 0 mean
+        double best = mode > 0 ? -1e300 : 1e300;
+        double sum = 0;
+        double n = 0;
         for (long yy = std::max(0L, y - rad); yy <= std::min(h - 1, y + rad); ++yy) {
             for (long xx = std::max(0L, x - rad); xx <= std::min(w - 1, x + rad); ++xx) {
-                best = maximum ? std::max(best, f(xx, yy)) : std::min(best, f(xx, yy));
+                const double v = f(xx, yy);
+                best = mode > 0 ? std::max(best, v) : std::min(best, v);
+                sum += v;
+                n += 1;
             }
         }
-        return best;
+        return mode == 0 ? sum / n : best;
     };
-    const auto ir = [&](long x, long y) {
-        return static_cast<double>(image.at(static_cast<std::size_t>(x), static_cast<std::size_t>(y), 3));
+    const auto px = [&](long x, long y, std::size_t c) {
+        return static_cast<double>(image.at(static_cast<std::size_t>(x), static_cast<std::size_t>(y), c));
     };
+    const auto ir = [&](long x, long y) { return px(x, y, 3); };
     std::vector<double> dilated(static_cast<std::size_t>(w * h));
-    for (long y = 0; y < h; ++y) {
-        for (long x = 0; x < w; ++x) {
-            dilated[static_cast<std::size_t>((y * w) + x)] = window(ir, x, y, r, true);
-        }
-    }
     std::vector<double> clean(dilated.size());
+    std::vector<double> raw(dilated.size());
+    std::vector<double> mask(dilated.size());
+    std::vector<double> density(dilated.size());
     for (long y = 0; y < h; ++y) {
         for (long x = 0; x < w; ++x) {
-            clean[static_cast<std::size_t>((y * w) + x)] = window(
-                [&](long xx, long yy) { return dilated[static_cast<std::size_t>((yy * w) + xx)]; }, x, y, r, false);
+            dilated[idx(x, y)] = window(ir, x, y, r, 1);
         }
     }
-    const auto defect = [&](long x, long y) {
-        const double c = clean[static_cast<std::size_t>((y * w) + x)];
-        return c >= o.min_film_level && ir(x, y) < o.threshold * c ? 1.0 : 0.0;
-    };
+    for (long y = 0; y < h; ++y) {
+        for (long x = 0; x < w; ++x) {
+            clean[idx(x, y)] = window([&](long xx, long yy) { return dilated[idx(xx, yy)]; }, x, y, r, -1);
+            const double c = clean[idx(x, y)];
+            raw[idx(x, y)] =
+                c >= o.min_film_level && ir(x, y) < o.threshold * c && c - ir(x, y) >= o.min_drop ? 1.0 : 0.0;
+        }
+    }
+    for (long y = 0; y < h; ++y) {
+        for (long x = 0; x < w; ++x) {
+            mask[idx(x, y)] = window([&](long xx, long yy) { return raw[idx(xx, yy)]; }, x, y,
+                                     static_cast<long>(o.grow), 1);
+        }
+    }
+    for (long y = 0; y < h; ++y) {
+        for (long x = 0; x < w; ++x) {
+            density[idx(x, y)] = window([&](long xx, long yy) { return mask[idx(xx, yy)]; }, x, y, r, 0);
+        }
+    }
+    const auto defect = [&](long x, long y) { return mask[idx(x, y)] > 0 && clean[idx(x, y)] >= o.min_film_level; };
+    const auto search = static_cast<long>(o.search);
     std::vector<Line> out(image.height, Line(image.width * 3));
     for (long y = 0; y < h; ++y) {
         for (long x = 0; x < w; ++x) {
-            const double c = clean[static_cast<std::size_t>((y * w) + x)];
-            const bool masked = window(defect, x, y, g, true) > 0.0 && c >= o.min_film_level;
-            const double t = std::min(1.0, ir(x, y) / c);
-            for (std::size_t ch = 0; ch < 3; ++ch) {
-                const double v = image.at(static_cast<std::size_t>(x), static_cast<std::size_t>(y), ch);
-                out[static_cast<std::size_t>(y)][(static_cast<std::size_t>(x) * 3) + ch] =
-                    static_cast<Sample>(std::lround(masked ? std::min(65535.0, v / t) : v));
+            std::array<double, 3> value{px(x, y, 0), px(x, y, 1), px(x, y, 2)};
+            if (defect(x, y)) {
+                const double t = std::min(1.0, ir(x, y) / clean[idx(x, y)]);
+                if (density[idx(x, y)] > o.dense_fraction && t >= o.opaque && t > 0) {
+                    for (auto& v : value) {
+                        v = std::min(65535.0, v / t);
+                    }
+                }
+                else {
+                    std::array<double, 3> sum{};
+                    double weights = 0;
+                    const std::array<std::array<long, 2>, 4> directions{{{-1, 0}, {1, 0}, {0, -1}, {0, 1}}};
+                    for (const auto& d : directions) {
+                        for (long k = 1; k <= search; ++k) {
+                            const long xx = x + (d[0] * k);
+                            const long yy = y + (d[1] * k);
+                            if (xx < 0 || yy < 0 || xx >= w || yy >= h) {
+                                break;
+                            }
+                            if (!defect(xx, yy)) {
+                                for (std::size_t c = 0; c < 3; ++c) {
+                                    sum[c] += px(xx, yy, c) / static_cast<double>(k);
+                                }
+                                weights += 1.0 / static_cast<double>(k);
+                                break;
+                            }
+                        }
+                    }
+                    if (weights > 0) {
+                        for (std::size_t c = 0; c < 3; ++c) {
+                            value[c] = sum[c] / weights;
+                        }
+                    }
+                }
+            }
+            for (std::size_t c = 0; c < 3; ++c) {
+                out[static_cast<std::size_t>(y)][(static_cast<std::size_t>(x) * 3) + c] =
+                    static_cast<Sample>(std::lround(value[c]));
             }
         }
     }
@@ -293,9 +376,14 @@ TEST(DustRemover, StreamingFiltersMatchABruteForceReference)
     std::mt19937 random(12345); // NOLINT(cert-msc32-c,cert-msc51-cpp): reproducible on purpose
     std::uniform_int_distribution<int> film(30000, 42000);
     std::uniform_int_distribution<int> colour(0, 50000);
-    std::uniform_int_distribution<int> dark(1000, 25000);
+    std::uniform_int_distribution<int> dark(0, 25000);
     std::uniform_int_distribution<int> chance(0, 99);
-    for (const std::size_t radius : {std::size_t{1}, std::size_t{3}, std::size_t{5}}) {
+    struct Case {
+        std::size_t radius;
+        std::size_t grow;
+        double dense_fraction;
+    };
+    for (const Case& k : {Case{1, 0, 0.25}, Case{2, 0, 0.25}, Case{3, 2, 0.25}, Case{5, 1, 0.1}, Case{3, 1, 0.0}, Case{4, 1, 1.0}}) {
         Image image(23, 41);
         for (std::size_t y = 0; y < image.height; ++y) {
             for (std::size_t x = 0; x < image.width; ++x) {
@@ -305,7 +393,7 @@ TEST(DustRemover, StreamingFiltersMatchABruteForceReference)
                 const int roll = chance(random);
                 int ir = film(random);
                 if (roll < 8) {
-                    ir = dark(random); // dust
+                    ir = dark(random); // dust, some of it opaque
                 }
                 else if (roll < 12) {
                     ir = 500; // no film (below min_film_level)
@@ -314,11 +402,12 @@ TEST(DustRemover, StreamingFiltersMatchABruteForceReference)
             }
         }
         DustOptions options;
-        options.radius = radius;
-        options.grow = radius == 1 ? 0 : 2;
+        options.radius = k.radius;
+        options.grow = k.grow;
         options.search = 4;
-        options.opaque = 0.0;
-        EXPECT_EQ(run(image, options).lines, reference(image, options)) << "radius " << radius;
+        options.dense_fraction = k.dense_fraction;
+        EXPECT_EQ(run(image, options).lines, reference(image, options))
+            << "radius " << k.radius << ", grow " << k.grow << ", dense " << k.dense_fraction;
     }
 }
 
@@ -333,7 +422,10 @@ TEST(DustRemover, RefusesBadUse)
     bad.threshold = 1.5;
     EXPECT_THROW(DustRemover(10, bad, noop), std::invalid_argument);
     bad = small_options();
-    bad.opaque = 0.9; // above the threshold
+    bad.opaque = 1.5;
+    EXPECT_THROW(DustRemover(10, bad, noop), std::invalid_argument);
+    bad = small_options();
+    bad.dense_fraction = -0.1;
     EXPECT_THROW(DustRemover(10, bad, noop), std::invalid_argument);
     EXPECT_THROW(DustRemover(10, small_options(), nullptr), std::invalid_argument);
 

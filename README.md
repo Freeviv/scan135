@@ -120,7 +120,7 @@ Device access without root: install `packaging/udev/60-scan135.rules` to
 5. ~~Calibration (AFE offset/gain, shading) and a first 600 dpi scan~~ (`scan135ctl calibrate` / `scan`)
 6. ~~All resolutions, IR, negative film~~ (600–7200 dpi; gray modes not yet)
 7. ~~16-bit TIFF output~~ (RGB/RGBI, deflate)
-8. IR dust removal (`scan135ctl dust`; colour film only; not yet tried on a colour scan)
+8. IR dust removal (`scan135ctl dust`; colour film only; tried on colour slides at 2400 dpi)
 
 Open hardware questions are tracked at the end of [NOTES.md](NOTES.md#open-questions-need-hardware).
 

@@ -23,14 +23,26 @@
  *    maximum, then sliding minimum, square window of DustOptions::radius).
  *    It fills dark features narrower than about twice the radius (dust,
  *    scratches of any length) and keeps large ones (the holder, frame edges).
- * 2. Defect: IR below DustOptions::threshold times the clean level, where the
- *    clean level shows film (at least DustOptions::min_film_level); the mask
- *    is grown by DustOptions::grow pixels to catch the soft edges.
- * 3. Correction of a defect pixel with transmission t = IR / clean level:
- *    t >= DustOptions::opaque: R, G, B divided by t (keeps the image under a
- *    thin speck); below: filled from the nearest clean pixels left, right,
- *    above and below (up to DustOptions::search pixels away), weighted by
- *    1 / distance. A pixel with no clean neighbour in reach stays as it is.
+ * 2. Defect: IR below DustOptions::threshold times the clean level and at
+ *    least DustOptions::min_drop below it (the IR noise is about constant in
+ *    counts, so on the dark ramp at a mount edge a relative threshold alone
+ *    would take noise for dust), where the clean level shows film (at least
+ *    DustOptions::min_film_level); the mask is grown by DustOptions::grow
+ *    pixels to catch the soft edges.
+ * 3. Correction, by the share of defect pixels within DustOptions::radius
+ *    (the density):
+ *    - Isolated defects (density up to DustOptions::dense_fraction: dust,
+ *      fibres, hairs) are filled from the nearest clean pixels left, right,
+ *      above and below (up to DustOptions::search pixels away), weighted by
+ *      1 / distance. Dividing by the IR loss does not work for them on the
+ *      135i: its focus is set for visible light, and a fibre 2 pixels wide
+ *      and 60 % dark in green is an 8 pixel wide, 17 % deep dip in IR
+ *      (2400 dpi slide scan, NOTES.md).
+ *    - Dense defects (fingerprints, smudges: wide and shallow, so the blurred
+ *      IR measures them well) have R, G and B divided by the transmission
+ *      t = IR / clean level, which keeps the image detail; filling would
+ *      smear it. Pixels below DustOptions::opaque are filled there too.
+ *    A pixel to fill with no clean neighbour in reach stays as it is.
  *
  * The filter streams: it holds a window of lines and emits each line
  * DustRemover::delay() lines after it came in, so whole 7200 dpi holders need
@@ -42,8 +54,10 @@ namespace scan135::image {
 /** @brief Parameters of the dust removal. */
 struct DustOptions {
     std::size_t radius{7};          ///< closing radius in pixels: defects up to ~2 * radius wide are found
-    double threshold{0.85};         ///< IR below this fraction of the clean level is a defect
-    double opaque{0.5};             ///< below this transmission a pixel is filled instead of divided
+    double threshold{0.92};         ///< IR below this fraction of the clean level is a defect
+    Sample min_drop{3000};          ///< and at least this far below the clean level (~5 noise sigma)
+    double dense_fraction{0.25};    ///< above this defect share around a pixel it is divided, not filled
+    double opaque{0.5};             ///< in dense areas, below this transmission a pixel is filled anyway
     std::size_t grow{1};            ///< mask growth in pixels
     std::size_t search{14};         ///< how far to look for clean pixels when filling
     Sample min_film_level{2000};    ///< clean IR below this is no film (holder, mask): left alone
@@ -63,7 +77,7 @@ struct DustStats {
     std::uint64_t pixels{};     ///< all pixels
     std::uint64_t film{};       ///< pixels whose clean IR level shows film
     std::uint64_t defects{};    ///< pixels in the (grown) defect mask
-    std::uint64_t attenuated{}; ///< defect pixels corrected by division
+    std::uint64_t attenuated{}; ///< defect pixels in dense areas corrected by division
     std::uint64_t filled{};     ///< defect pixels filled from neighbours
     std::uint64_t unresolved{}; ///< defect pixels left as they were (no clean neighbour in reach)
 
@@ -86,7 +100,7 @@ public:
      * @param options Parameters (see dust_options_for()).
      * @param output Receives the cleaned lines, in order.
      * @throws std::invalid_argument for width 0, radius 0, a threshold outside
-     *         (0, 1], opaque outside [0, threshold], or an empty @p output.
+     *         (0, 1], dense_fraction or opaque outside [0, 1], or an empty @p output.
      */
     DustRemover(std::size_t width, const DustOptions& options, Output output);
     DustRemover(const DustRemover&) = delete;

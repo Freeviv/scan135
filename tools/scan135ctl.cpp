@@ -24,7 +24,7 @@
 //   scan135ctl to-tiff <in.ppm> <out.tif> [--dpi N]
 //                                          convert a 16-bit PPM scan (plus <in>.ir.pgm if present,
 //                                          giving RGBI) to TIFF; works without the scanner
-//   scan135ctl dust <in.tif> <out.tif> [--force] [--radius N]
+//   scan135ctl dust <in.tif> <out.tif> [--force] [--radius N] [--threshold 0.92]
 //                                          remove dust and scratches from an RGBI scan using its IR
 //                                          channel; writes RGB. Refuses (and writes nothing) if the
 //                                          IR channel follows the image (silver black-and-white film)
@@ -93,7 +93,7 @@ void print_usage()
                  "  scan135ctl scan <model.ini> <out.tif|out.ppm> [lines, default 10 inches] [--dpi N] [--negative]"
                  " [--ir]\n"
                  "  scan135ctl to-tiff <in.ppm> <out.tif> [--dpi N]\n"
-                 "  scan135ctl dust <in.tif> <out.tif> [--force] [--radius N]\n"
+                 "  scan135ctl dust <in.tif> <out.tif> [--force] [--radius N] [--threshold 0.92]\n"
                  "  scan135ctl eject\n";
 }
 
@@ -692,7 +692,8 @@ auto open_pnm(const std::string& path, std::string_view magic) -> PnmInput
  */
 constexpr double kMaxDefectFraction = 0.02;
 
-auto cmd_dust(const std::string& in_path, const std::string& out_path, bool force, std::size_t radius) -> int
+auto cmd_dust(const std::string& in_path, const std::string& out_path, bool force, std::size_t radius,
+              std::optional<double> threshold) -> int
 {
     namespace img = scan135::image;
     if (!is_tiff_path(out_path)) {
@@ -717,6 +718,9 @@ auto cmd_dust(const std::string& in_path, const std::string& out_path, bool forc
     if (radius != 0) {
         options.radius = radius;
         options.search = 2 * radius;
+    }
+    if (threshold) {
+        options.threshold = *threshold;
     }
     std::cout << "dust removal: " << info.width << " x " << info.height << " at " << info.dpi
               << " dpi, defects up to ~" << 2 * options.radius << " px wide" << '\n'
@@ -868,10 +872,24 @@ auto run(const std::vector<std::string>& args) -> int
     if (command == "dust" && args.size() >= 3) {
         bool force = false;
         std::size_t radius = 0;
+        std::optional<double> threshold;
         bool ok = true;
         for (std::size_t i = 3; i < args.size(); ++i) {
             if (args[i] == "--force") {
                 force = true;
+            }
+            else if (args[i] == "--threshold" && i + 1 < args.size()) {
+                const std::string& text = args[++i];
+                std::size_t used = 0;
+                double value = 0.0;
+                try {
+                    value = std::stod(text, &used);
+                }
+                catch (const std::logic_error&) { // invalid_argument, out_of_range
+                    used = 0;
+                }
+                ok = ok && used == text.size() && value > 0.0 && value <= 1.0;
+                threshold = value;
             }
             else if (args[i] == "--radius" && i + 1 < args.size()) {
                 const auto value = scan135::util::parse_unsigned(args[++i], 10, 1000);
@@ -883,7 +901,7 @@ auto run(const std::vector<std::string>& args) -> int
             }
         }
         if (ok) {
-            return cmd_dust(args[1], args[2], force, radius);
+            return cmd_dust(args[1], args[2], force, radius, threshold);
         }
     }
     if (command == "dump-config" && args.size() == 3) {

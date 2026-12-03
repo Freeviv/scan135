@@ -473,6 +473,23 @@ The driver also dumps all registers before starting; that read is skipped.
   (~18 s of it the holder's return), `eject` worked right after. The strip holder head shows four code holes (the
   slide holder: one).
 
+## IR dust removal on colour slides (2026-12-03) → `image::DustRemover`
+
+Scan: 4 colour slides in the slide holder, 2400 dpi positive + IR (`scans/slides_2400_ir.tif`).
+- Clean film IR ~53000, noise sigma ~600 counts (constant in counts, not relative).
+- **IR is blurred against visible** (focus set for visible light): a fibre 2 px wide
+  and 60 % dark in green is an 8 px wide, 17 % deep dip in IR (x 2440, y 2687).
+  So the IR loss cannot be divided out of a speck: dividing leaves a dark core with a
+  bright halo. Specks are filled instead; division only where defects are dense
+  (fingerprints, smudges: wide and shallow, measured well by the blurred IR).
+- First version (threshold 0.85, divide anything with t >= 0.5): 1.76 % marked, fibres
+  only half removed. Threshold 0.92 alone: 3.9 %, mostly noise on the dark IR ramp
+  at the mount edges (IR 1400 -> 52000 over ~30 px). An absolute minimum drop of
+  3000 counts (~5 sigma) removes those: 1.0 %. Filling the fingerprint (top of slide
+  1) smeared it into blocks; with the density rule (> 25 % defects within the
+  radius -> divide) it is removed and the detail stays.
+- Result: 1.0 % defects, 111465 px divided, 213760 filled, 0 left.
+
 ## Per-model config: `Scanapi_07b3_1436.ini` (gold mine — reuse at runtime)
 - `"0"=hex:` default ASIC register table (reg,val pairs); `"114"`,`"115"` etc. = individual regs;
   `"3b"=hex:00,01` = multi-byte reg (big-endian from that address); `"32.20"=hex:20` = reg 0x32, mask 0x20.

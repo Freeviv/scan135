@@ -134,11 +134,105 @@ private:
     std::size_t pushed_{};
 };
 
+/** @brief Sum over [x - radius, x + radius] along a mask line, cut at the ends. */
+auto horizontal_sum(const Mask& in, std::size_t radius) -> std::vector<std::uint32_t>
+{
+    const std::size_t n = in.size();
+    std::vector<std::uint32_t> out(n);
+    std::uint32_t sum = 0;
+    for (std::size_t x = 0; x < std::min(n, radius); ++x) {
+        sum += in[x];
+    }
+    for (std::size_t x = 0; x < n; ++x) {
+        if (x + radius < n) {
+            sum += in[x + radius];
+        }
+        if (x > radius) {
+            sum -= in[x - radius - 1];
+        }
+        out[x] = sum;
+    }
+    return out;
+}
+
+/**
+ * @brief Share of set mask pixels in the square of @p radius around each pixel
+ * (cut at the image borders), streamed like VerticalExtreme: horizontal sums go
+ * in line by line, the share for line y comes out with line y + radius.
+ */
+class MaskDensity {
+public:
+    MaskDensity(std::size_t width, std::size_t radius)
+        : width_(width), radius_(radius), rows_((2 * radius) + 1, std::vector<std::uint32_t>(width)), sum_(width)
+    {
+    }
+
+    auto push(const Mask& mask) -> std::vector<std::vector<float>>
+    {
+        const std::size_t index = pushed_++;
+        drop_below(index > 2 * radius_ ? index - (2 * radius_) : 0);
+        rows_[index % rows_.size()] = horizontal_sum(mask, radius_);
+        add(rows_[index % rows_.size()]);
+        std::vector<std::vector<float>> out;
+        if (index >= radius_) {
+            out.push_back(result(index - radius_));
+        }
+        return out;
+    }
+
+    auto flush() -> std::vector<std::vector<float>>
+    {
+        std::vector<std::vector<float>> out;
+        for (std::size_t y = pushed_ > radius_ ? pushed_ - radius_ : 0; y < pushed_; ++y) {
+            out.push_back(result(y));
+        }
+        return out;
+    }
+
+private:
+    void add(const std::vector<std::uint32_t>& row)
+    {
+        for (std::size_t x = 0; x < width_; ++x) {
+            sum_[x] += row[x];
+        }
+    }
+
+    void drop_below(std::size_t first)
+    {
+        for (; low_ < first; ++low_) {
+            const auto& row = rows_[low_ % rows_.size()];
+            for (std::size_t x = 0; x < width_; ++x) {
+                sum_[x] -= row[x];
+            }
+        }
+    }
+
+    auto result(std::size_t y) -> std::vector<float>
+    {
+        drop_below(y > radius_ ? y - radius_ : 0);
+        const auto lines = static_cast<float>(pushed_ - low_);
+        std::vector<float> out(width_);
+        for (std::size_t x = 0; x < width_; ++x) {
+            const std::size_t columns = std::min(width_ - 1, x + radius_) - (x > radius_ ? x - radius_ : 0) + 1;
+            out[x] = static_cast<float>(sum_[x]) / (lines * static_cast<float>(columns));
+        }
+        return out;
+    }
+
+    std::size_t width_;
+    std::size_t radius_;
+    std::vector<std::vector<std::uint32_t>> rows_; ///< horizontal sums of the last lines, by index % size
+    std::vector<std::uint32_t> sum_;               ///< per column: sum of the lines low_ .. pushed_ - 1
+    std::size_t low_{};
+    std::size_t pushed_{};
+};
+
 /** @brief One buffered line and what the stages found for it. */
 struct Row {
     Line pixels;                ///< R,G,B,IR
     std::vector<Sample> clean;  ///< clean IR level (closing)
     Mask mask;                  ///< grown defect mask
+    std::vector<float> density; ///< share of defect pixels around each pixel
 };
 
 } // namespace
@@ -165,7 +259,7 @@ class DustRemover::Impl {
 public:
     Impl(std::size_t width, const DustOptions& options, Output output)
         : width_(width), options_(options), output_(std::move(output)), dilate_(width, options.radius, true),
-          erode_(width, options.radius, false), grow_(width, options.grow, true)
+          erode_(width, options.radius, false), grow_(width, options.grow, true), density_(width, options.radius)
     {
     }
 
@@ -178,7 +272,7 @@ public:
             throw std::invalid_argument("DustRemover: line of " + std::to_string(rgbi.size()) + " samples, expected " +
                                         std::to_string(width_ * kInChannels));
         }
-        rows_.push_back(Row{rgbi, {}, {}});
+        rows_.push_back(Row{rgbi, {}, {}, {}});
         std::vector<Sample> ir(width_);
         for (std::size_t x = 0; x < width_; ++x) {
             ir[x] = rgbi[(x * kInChannels) + kIr];
@@ -203,12 +297,16 @@ public:
         for (auto& mask : grow_.flush()) {
             on_mask(std::move(mask));
         }
+        for (auto& density : density_.flush()) {
+            on_density(std::move(density));
+        }
+        complete_ = true;
         drain();
     }
 
     [[nodiscard]] auto delay() const noexcept -> std::size_t
     {
-        return (2 * options_.radius) + options_.grow + options_.search;
+        return (2 * options_.radius) + options_.grow + std::max(options_.search, options_.radius);
     }
 
     [[nodiscard]] auto stats() const noexcept -> const DustStats& { return stats_; }
@@ -230,7 +328,8 @@ private:
         for (std::size_t x = 0; x < width_; ++x) {
             const Sample ir = r.pixels[(x * kInChannels) + kIr];
             defects[x] = static_cast<std::uint8_t>(clean[x] >= options_.min_film_level &&
-                                                   ir < options_.threshold * clean[x]);
+                                                   ir < options_.threshold * clean[x] &&
+                                                   clean[x] - ir >= options_.min_drop);
         }
         r.clean = std::move(clean);
         for (auto& mask : grow_.push(horizontal_extreme(defects, options_.grow, true))) {
@@ -240,14 +339,27 @@ private:
 
     void on_mask(Mask mask)
     {
-        row(masked_++).mask = std::move(mask);
+        Row& r = row(masked_++);
+        r.mask = std::move(mask);
+        for (auto& density : density_.push(r.mask)) {
+            on_density(std::move(density));
+        }
         drain();
     }
 
-    /** @brief Emits every line whose fill search area (search lines below) has its mask. */
+    void on_density(std::vector<float> density)
+    {
+        row(densities_++).density = std::move(density);
+        drain();
+    }
+
+    /**
+     * @brief Emits every line that has its density and whose fill search area
+     * (search lines below) has its mask.
+     */
     void drain()
     {
-        while (emitted_ < masked_ && (finished_ || masked_ > emitted_ + options_.search)) {
+        while (emitted_ < densities_ && (complete_ || masked_ > emitted_ + options_.search)) {
             emit(emitted_++);
         }
         while (first_ + options_.search < emitted_) {
@@ -330,7 +442,8 @@ private:
             ++stats_.defects;
             const double transmission =
                 std::min(1.0, static_cast<double>(r.pixels[(x * kInChannels) + kIr]) / r.clean[x]);
-            if (transmission >= options_.opaque && transmission > 0.0) {
+            const bool dense = static_cast<double>(r.density[x]) > options_.dense_fraction;
+            if (dense && transmission >= options_.opaque && transmission > 0.0) {
                 for (std::size_t c = 0; c < 3; ++c) {
                     const double corrected = r.pixels[(x * kInChannels) + c] / transmission;
                     out[(x * 3) + c] = static_cast<Sample>(std::lround(std::min(corrected, kMaxSample)));
@@ -353,12 +466,15 @@ private:
     VerticalExtreme<Sample> dilate_;
     VerticalExtreme<Sample> erode_;
     VerticalExtreme<std::uint8_t> grow_;
+    MaskDensity density_;
     std::deque<Row> rows_;
     std::size_t first_{};   ///< line index of rows_.front()
     std::size_t cleaned_{}; ///< lines with their clean level
     std::size_t masked_{};  ///< lines with their grown mask
+    std::size_t densities_{}; ///< lines with their mask density
     std::size_t emitted_{};
     bool finished_{false};
+    bool complete_{false}; ///< every stage flushed: the remaining lines can go
     DustStats stats_;
 };
 
@@ -373,8 +489,11 @@ DustRemover::DustRemover(std::size_t width, const DustOptions& options, Output o
     if (options.threshold <= 0.0 || options.threshold > 1.0 || std::isnan(options.threshold)) {
         throw std::invalid_argument("DustRemover: threshold outside (0, 1]");
     }
-    if (options.opaque < 0.0 || options.opaque > options.threshold || std::isnan(options.opaque)) {
-        throw std::invalid_argument("DustRemover: opaque outside [0, threshold]");
+    if (options.opaque < 0.0 || options.opaque > 1.0 || std::isnan(options.opaque)) {
+        throw std::invalid_argument("DustRemover: opaque outside [0, 1]");
+    }
+    if (options.dense_fraction < 0.0 || options.dense_fraction > 1.0 || std::isnan(options.dense_fraction)) {
+        throw std::invalid_argument("DustRemover: dense_fraction outside [0, 1]");
     }
     if (!output) {
         throw std::invalid_argument("DustRemover: no output");

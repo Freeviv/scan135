@@ -296,10 +296,17 @@ if (remover.stats().defect_fraction() > 0.02) {    // IR shows the picture: see 
 How it works (details in `dust.hpp`): a morphological closing of the IR channel
 gives the clean film level, filling dark features up to about 0.6 mm wide (dust,
 scratches of any length) but keeping large ones (holder, frame edges). Pixels clearly
-below it are defects. Thin specks (IR still at least 50 %) are corrected by dividing
-R, G and B by the IR loss, which keeps the image under them; opaque ones are filled
-from the nearest clean pixels. `scan135ctl dust in.tif out.tif` applies it to a
-saved RGBI TIFF.
+more than 8 % (and at least 3000 counts) below it are defects. Isolated defects
+(dust, fibres, hairs) are filled from the nearest clean pixels; dense ones
+(fingerprints, smudges) get R, G and B divided by the IR loss, which keeps the image
+under them. Division is not used for single specks because the scanner's IR image is
+noticeably blurred (focus is set for visible light): a speck's IR dip is wider and
+shallower than its visible shadow. `scan135ctl dust in.tif out.tif` applies it to a
+saved RGBI TIFF (`--threshold 0.9` is less eager, `--radius N` sets the largest
+defect size).
+
+Tried on a 2400 dpi scan of four colour slides: 1.0 % of the film marked, dust,
+fibres and a fingerprint removed, no visible damage to image detail.
 
 It only works on film whose image is transparent to IR: colour negatives, slides
 and chromogenic black-and-white film. In silver black-and-white film (and
@@ -435,8 +442,8 @@ Scans with a reused calibration have not run on the scanner yet.
 - No preview scan and no partial scans: a scan always starts at the holder head, and
   `lines` sets how far it goes. Single frames have to be cut from the result (holder
   layouts: `FilmSetting.ini` of the Windows software).
-- Dust removal (`image::DustRemover`) is tested on synthetic images only so far, not
-  yet on a colour film scan.
+- Dust removal (`image::DustRemover`) is tried on one colour slide scan (2400 dpi) so
+  far, not yet on colour negatives or at other resolutions.
 - Negative inversion and colour correction are up to the application.
 - Linux only so far; the libusb transport should work on macOS and Windows (with
   WinUSB) but has not been tried there.
