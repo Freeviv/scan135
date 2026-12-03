@@ -523,6 +523,9 @@ Film holder frame layout in mm (4-frame mounted slide holder = Type0, 6-frame st
   / `scan()` and `scan135ctl calibrate` / `scan` call it first. **Verified on the hardware**: 1800 IR scan, then a
   full 2400 negative scan, both home at 0xF8. Which part of the sequence matters, and why only 1800 IR leaves the
   state, is still open (the Windows driver always feeds the holder before a calibration, so never meets it).
+  **Release build on the hardware (2026-12-03)**: 7200 dpi (4000 lines), 1800 IR and 2400 negative full-holder
+  scans in a row, all fine and home at 0xF8; TIFF compression ~2.4× faster than the debug build. The release build
+  is fine for hardware runs.
 
 Still open — to record or check (USBPcap with full snaplen, **plus a `scan_sequence.txt` per recording**):
 - ~~**A. First hardware run of our code**~~ → **done 2026-11-29** (Linux, via udev `GROUP="plugdev"`; `uaccess` gives
