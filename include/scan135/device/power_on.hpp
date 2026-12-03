@@ -100,6 +100,22 @@ struct PowerOnReport {
  */
 auto power_on(genesys::Protocol& protocol, const PowerOnPlan& plan) -> PowerOnReport;
 
+/**
+ * @brief Runs power_on() again on a scanner that is already initialised; does
+ * nothing on one that is not (initialising stays the caller's decision).
+ *
+ * Call it before every calibration or scan. An 1800 dpi IR scan leaves state
+ * that no register shows behind: the next 2400 dpi calibration then hung in
+ * its first read every time (0x100 MOTMFLG stuck, only a power cycle helped).
+ * The power-on sequence clears it (NOTES.md, open question C). It does not move
+ * the motor and keeps the GPIO state of a holder that is inside.
+ * @param protocol The scanner.
+ * @param plan From make_power_on_plan().
+ * @return true if the sequence ran.
+ * @throws ProtocolError as power_on().
+ */
+auto reinitialise(genesys::Protocol& protocol, const PowerOnPlan& plan) -> bool;
+
 } // namespace scan135::device
 
 #endif // SCAN135_DEVICE_POWER_ON_HPP

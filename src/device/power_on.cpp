@@ -154,4 +154,13 @@ auto power_on(genesys::Protocol& protocol, const PowerOnPlan& plan) -> PowerOnRe
     return report;
 }
 
+auto reinitialise(genesys::Protocol& protocol, const PowerOnPlan& plan) -> bool
+{
+    if ((protocol.read_register(kRegStatus) & kStatusPowerBit) == 0) {
+        return false;
+    }
+    static_cast<void>(power_on(protocol, plan));
+    return true;
+}
+
 } // namespace scan135::device

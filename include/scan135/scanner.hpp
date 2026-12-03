@@ -179,6 +179,9 @@ public:
 
     /**
      * @brief Calibrates for a mode, lamp only; no holder needed, no motor movement.
+     *
+     * Runs the power-on sequence again first (device::reinitialise()): a
+     * calibration after some scans hangs otherwise. The scan() overloads do the same.
      * @param mode Resolution, film and IR setting (ScanRequest::lines is not used).
      * @return The calibration; scan() can reuse it in the same mode.
      * @throws ConfigError if the model file lacks the mode, ProtocolError on device errors.

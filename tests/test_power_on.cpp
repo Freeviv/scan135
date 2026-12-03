@@ -101,6 +101,21 @@ TEST_F(PowerOnTest, NoHolderKeepsTheIdleGpioState)
     EXPECT_THAT(scanner.log, ::testing::Not(::testing::Contains("WREG 033=0e")));
 }
 
+TEST_F(PowerOnTest, ReinitialiseRunsTheSequenceOnAnInitialisedScanner)
+{
+    answer_like_recording();
+    scanner.reads[kRegStatus] = {0xF8, 0xF8, 0xD8}; // after a scan's return, FEEDFSH still set
+    EXPECT_TRUE(reinitialise(protocol, plan));
+    EXPECT_THAT(scanner.log, ::testing::Contains("WREG 00b=6c 031=80"));
+}
+
+TEST_F(PowerOnTest, ReinitialiseLeavesAnUninitialisedScannerAlone)
+{
+    scanner.reads[kRegStatus] = {0x40};
+    EXPECT_FALSE(reinitialise(protocol, plan));
+    EXPECT_THAT(scanner.log, ElementsAre("RREG 101"));
+}
+
 TEST_F(PowerOnTest, GpioWritesPreserveInputBits)
 {
     answer_like_recording();

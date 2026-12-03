@@ -130,6 +130,32 @@ TEST_F(ScannerTest, InitialiseRunsThePowerOn)
     EXPECT_THAT(fake.log, Contains("8C 10=0d"));
 }
 
+TEST_F(ScannerTest, CalibrateRunsThePowerOnSequenceFirst)
+{
+    // Open question C: after an 1800 dpi IR scan the next 2400 dpi calibration
+    // hung unless the power-on sequence ran in between.
+    fake.reads[0x37] = {0x15};
+    fake.reads[0x32] = {0x03};
+    for (const std::uint16_t gpio : {std::uint16_t{0x15}, std::uint16_t{0x33}, std::uint16_t{0x36}, std::uint16_t{0x3A}}) {
+        fake.reads[gpio] = {0x00};
+    }
+    // Status 0xD0 keeps BUFEMPTY set: the first read times out, which ends the test.
+    EXPECT_THROW(static_cast<void>(scanner->calibrate({600, genesys::FilmMode::Positive, false, 1})), ProtocolError);
+    const auto power_on = std::find_if(fake.log.begin(), fake.log.end(),
+                                       [](const std::string& line) { return line.rfind("WREG 001=22 002=78", 0) == 0; });
+    const auto scan_clock = std::find(fake.log.begin(), fake.log.end(), "8C 10=0e");
+    ASSERT_NE(power_on, fake.log.end());
+    ASSERT_NE(scan_clock, fake.log.end());
+    EXPECT_LT(power_on, scan_clock);
+}
+
+TEST_F(ScannerTest, CalibrateDoesNotInitialiseByItself)
+{
+    fake.reads[device::kRegStatus] = {0x40};
+    EXPECT_THROW(static_cast<void>(scanner->calibrate({600, genesys::FilmMode::Positive, false, 1})), ProtocolError);
+    EXPECT_THAT(fake.log, ::testing::Each("RREG 101"));
+}
+
 TEST_F(ScannerTest, ReportsTheHolderPosition)
 {
     EXPECT_EQ(scanner->holder(), HolderPosition::None);

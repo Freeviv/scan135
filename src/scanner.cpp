@@ -56,10 +56,21 @@ struct Scanner::Impl {
                 device::scan_options(mode)};
     }
 
+    /**
+     * @brief The power-on sequence again before a calibration or scan
+     * (device::reinitialise(), open question C); nothing if not initialised.
+     */
+    void reinitialise()
+    {
+        static_cast<void>(
+            device::reinitialise(protocol, device::make_power_on_plan(model.resolve(""), power_on_options)));
+    }
+
     std::unique_ptr<usb::Transport> transport; // before protocol, which points to it
     config::DeviceConfig model;
     device::MotionTiming timing;
     genesys::Protocol protocol;
+    device::PowerOnOptions power_on_options; ///< as last passed to initialise()
 };
 
 Scanner::Scanner(std::unique_ptr<usb::Transport> transport, config::DeviceConfig model)
@@ -93,6 +104,7 @@ auto Scanner::initialise() -> bool
 
 auto Scanner::initialise(const device::PowerOnOptions& options) -> bool
 {
+    impl_->power_on_options = options; // also for the re-runs before calibrations and scans
     if (initialised()) {
         return false;
     }
@@ -171,6 +183,7 @@ auto Scanner::channels(const genesys::ScanRequest& request) -> std::size_t
 auto Scanner::calibrate(const genesys::ScanRequest& mode) -> device::CalibrationResult
 {
     const ModeSettings settings = impl_->mode_settings(mode);
+    impl_->reinitialise();
     return device::calibrate(impl_->protocol, settings.setup, settings.constants, mode, impl_->timing);
 }
 
@@ -178,6 +191,7 @@ auto Scanner::scan(const genesys::ScanRequest& request, const device::LineSink& 
 {
     const genesys::ScanPlan scan_plan = plan(request);
     const ModeSettings settings = impl_->mode_settings(request);
+    impl_->reinitialise();
     return device::scan(impl_->protocol, settings.setup, settings.constants, scan_plan, settings.options,
                         impl_->timing, sink);
 }
@@ -187,6 +201,10 @@ auto Scanner::scan(const genesys::ScanRequest& request, const device::Calibratio
 {
     const genesys::ScanPlan scan_plan = plan(request);
     const ModeSettings settings = impl_->mode_settings(request);
+    const genesys::ScanRequest& c = calibration.mode;
+    if (c.dpi == request.dpi && c.film == request.film && c.infrared == request.infrared) {
+        impl_->reinitialise(); // otherwise device::scan() refuses before any device access
+    }
     return device::scan(impl_->protocol, settings.setup, settings.constants, calibration, scan_plan,
                         settings.options, impl_->timing, sink);
 }

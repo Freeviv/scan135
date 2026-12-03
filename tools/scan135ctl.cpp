@@ -304,6 +304,12 @@ auto describe(const scan135::genesys::ScanRequest& request) -> std::string
            (request.infrared ? " with IR" : "");
 }
 
+/** @brief The power-on sequence again before a calibration or scan (device::reinitialise()). */
+void reinitialise(scan135::genesys::Protocol& protocol, const scan135::config::DeviceConfig& config)
+{
+    static_cast<void>(scan135::device::reinitialise(protocol, scan135::device::make_power_on_plan(config.resolve(""))));
+}
+
 auto cmd_calibrate(const std::string& ini_path, const scan135::genesys::ScanRequest& request) -> int
 {
     using namespace scan135::config;
@@ -317,6 +323,7 @@ auto cmd_calibrate(const std::string& ini_path, const scan135::genesys::ScanRequ
     const auto transport =
         scan135::usb::LibusbTransport::open(scan135::kPlustekVendorId, scan135::kOpticFilm135iProductId);
     scan135::genesys::Protocol protocol(*transport);
+    reinitialise(protocol, config);
     std::cout << "calibrating (" << describe(request) << ", lamp on for a few seconds)"
               << '\n'
               << std::flush;
@@ -615,6 +622,7 @@ auto cmd_scan(const std::string& ini_path, const std::string& out_path, std::str
     const auto transport =
         scan135::usb::LibusbTransport::open(scan135::kPlustekVendorId, scan135::kOpticFilm135iProductId);
     scan135::genesys::Protocol protocol(*transport);
+    reinitialise(protocol, config);
     std::cout << "calibrating and scanning " << *lines << " lines, " << describe(request) << " (" << plan.stream_lines
               << " raw lines, " << plan.stream_bytes() / 1024 << " KiB)" << '\n' << std::flush;
     const auto report =

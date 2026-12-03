@@ -491,7 +491,7 @@ Film holder frame layout in mm (4-frame mounted slide holder = Type0, 6-frame st
 2. ~~Full init / calibration / scan sequence~~ → **largely answered** by the captures (section above). Init uses the
    `write_0x8c` clock variant. Image format, buttons and colour-line offset at 600 dpi: answered.
 
-- **C. Calibration hang (2026-12-02; again 2026-12-03)**: the first `scan --dpi 7200` of a session, right after
+- ~~**C. Calibration hang**~~ → **worked around 2026-12-03** (cause unknown, see below): the first `scan --dpi 7200` of a session, right after
   `load`, with the **release build** (never used on the hardware before), hung in the first calibration probe read:
   no data within 5 s, then status stuck at **0xC9** (scanning, BUFEMPTY, no lamp) although 0x01 was back at 0x22 and
   0x8D had been sent; `calibrate` then refused ("motor is running"). Only a power cycle cleared it. After the power
@@ -508,8 +508,21 @@ Film holder frame layout in mm (4-frame mounted slide holder = Type0, 6-frame st
   0x2B = 03 (probe value), 0x3D..0x3F = 00 00 01, 0x31 = F7, 0x32 = 35, 0x33 = 0E. The engine apparently waits in
   the one-step feed of the read. Both hangs came in a new process after another one had uploaded its own slope
   tables (`load`, then an 1800 dpi IR scan), at a high resolution (7200, 2400); calibration itself uploads none.
-  Hypothesis, untested. A calibration timeout now reports these registers in its message, read before anything is
-  switched off.
+  A calibration timeout now reports these registers in its message, read before anything is switched off.
+  **Narrowed down the same day** (each line: what ran before a `calibrate --dpi 2400 --negative`, full-holder scans):
+  - 1800 dpi positive + IR **scan** → hang, **4 of 4** (two power-on sessions; identical register dump each time,
+    full 512-register dump in `open_questions/question_c/`, local only).
+  - 1800 IR calibration only; 600 dpi IR scan; 1800 dpi scan without IR; 3600 dpi scan without IR (same step
+    period 7000 and line count 36 024 as the 1800 IR scan) → all fine.
+  - Ruled out: leftover registers (the calibration rewrites every low register the scan sets; only 0xAE/0xAF are
+    not rewritten, with the same values) and leftover slope tables (a calibration that uploads its own tables 0..4
+    first still hung; change reverted).
+  - **1800 IR scan → `init` (power-on sequence again) → 2400 calibration: fine.** The scan leaves state behind that
+    no register shows, and the power-on sequence clears it.
+  Workaround: `device::reinitialise()` re-runs the power-on sequence on an initialised scanner; `Scanner::calibrate()`
+  / `scan()` and `scan135ctl calibrate` / `scan` call it first. **Verified on the hardware**: 1800 IR scan, then a
+  full 2400 negative scan, both home at 0xF8. Which part of the sequence matters, and why only 1800 IR leaves the
+  state, is still open (the Windows driver always feeds the holder before a calibration, so never meets it).
 
 Still open — to record or check (USBPcap with full snaplen, **plus a `scan_sequence.txt` per recording**):
 - ~~**A. First hardware run of our code**~~ → **done 2026-11-29** (Linux, via udev `GROUP="plugdev"`; `uaccess` gives
