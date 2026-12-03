@@ -147,8 +147,9 @@ auto px(double mm) -> std::size_t
 }
 
 /**
- * @brief A synthetic 600 dpi scan of a holder head with the measured geometry:
- * bright above line `top`, dark holder below, open holes as given.
+ * @brief A synthetic 600 dpi scan of a holder head with the measured geometry,
+ * mirrored like scan output: bright above line `top`, dark holder below, open
+ * holes as given (hole 0 rightmost), and the bright cut-out corner on the left.
  */
 auto holder_scan(std::size_t top, std::array<bool, kHolderCodeHoles> holes, std::size_t channels = 3)
     -> std::vector<Line>
@@ -157,17 +158,21 @@ auto holder_scan(std::size_t top, std::array<bool, kHolderCodeHoles> holes, std:
     for (std::size_t y = 0; y < top; ++y) {
         lines[y].assign(kPixels * channels, kWhite);
     }
-    for (std::size_t i = 0; i < kHolderCodeHoles; ++i) {
-        if (!holes.at(i)) {
-            continue;
-        }
-        const double centre = 4.6 + (7.0 * static_cast<double>(i));
-        for (std::size_t y = top + px(3.0); y < top + px(9.1); ++y) {
-            for (std::size_t x = px(centre - 1.75); x < px(centre + 1.75); ++x) {
+    const auto open = [&](std::size_t y0, std::size_t y1, double raw_mm0, double raw_mm1) {
+        for (std::size_t y = y0; y < std::min(y1, lines.size()); ++y) {
+            for (std::size_t raw = px(raw_mm0); raw < std::min(px(raw_mm1), kPixels); ++raw) {
+                const std::size_t x = kPixels - 1 - raw;
                 for (std::size_t c = 0; c < channels; ++c) {
                     lines[y][(x * channels) + c] = kWhite;
                 }
             }
+        }
+    };
+    open(top, top + px(14.0), 31.0, 40.0); // the cut-out corner
+    for (std::size_t i = 0; i < kHolderCodeHoles; ++i) {
+        if (holes.at(i)) {
+            const double centre = 4.6 + (7.0 * static_cast<double>(i));
+            open(top + px(3.0), top + px(9.1), centre - 1.75, centre + 1.75);
         }
     }
     return lines;
@@ -199,6 +204,16 @@ TEST(HolderCode, UnknownPatternIsUnknown)
 {
     const HolderCode code = read_holder_code(holder_scan(100, {true, true, false, false}), kPixels, 3, kDpi);
     EXPECT_TRUE(code.holder_found);
+    EXPECT_THAT(code.holes, ElementsAre(true, true, false, false)); // hole 0 is the rightmost
+    EXPECT_EQ(classify_holder(code), HolderType::Unknown);
+}
+
+TEST(HolderCode, TheCutOutCornerIsNoHole)
+{
+    // The corner next to the holes is as bright as a hole; it must not count as one.
+    const HolderCode code = read_holder_code(holder_scan(100, {false, false, false, false}), kPixels, 3, kDpi);
+    EXPECT_TRUE(code.holder_found);
+    EXPECT_THAT(code.holes, ElementsAre(false, false, false, false));
     EXPECT_EQ(classify_holder(code), HolderType::Unknown);
 }
 

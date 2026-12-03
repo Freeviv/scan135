@@ -33,11 +33,18 @@ public:
     {
     }
 
-    /** @brief Mean green over lines [y0, y1] and pixels [x0, x1] (inclusive, clamped). */
-    [[nodiscard]] auto mean(std::size_t y0, std::size_t y1, std::size_t x0, std::size_t x1) const -> double
+    /**
+     * @brief Mean green over lines [y0, y1] and raw columns [raw_x0, raw_x1]
+     * (inclusive, clamped; raw_x0 <= raw_x1 < pixels).
+     * Raw columns count from the start of the transferred line, which is the
+     * right edge of the mirrored output lines this view reads.
+     */
+    [[nodiscard]] auto mean(std::size_t y0, std::size_t y1, std::size_t raw_x0, std::size_t raw_x1) const -> double
     {
+        raw_x1 = std::min(raw_x1, pixels_ - 1);
+        const std::size_t x0 = pixels_ - 1 - raw_x1;
+        const std::size_t x1 = pixels_ - 1 - raw_x0;
         y1 = std::min(y1, lines_->size() - 1);
-        x1 = std::min(x1, pixels_ - 1);
         double sum = 0.0;
         std::size_t count = 0;
         for (std::size_t y = y0; y <= y1; ++y) {

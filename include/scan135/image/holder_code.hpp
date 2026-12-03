@@ -15,10 +15,16 @@
  * The scanner has no holder-type sensor; the head of every holder carries a
  * row of up to four code holes that show up bright in a transmitted-light
  * scan (FilmSetting.ini: [ILEX_Film_GetType]). Geometry measured on 600 dpi
- * captures, in mm, x from the left edge of the transferred line, y from the
+ * captures, in mm, x from the start of the transferred line, y from the
  * top edge of the holder: holes 3.5 x 6.1 mm, y 3.0..9.1, centres at
  * x = 4.6 + 7.0 * i (NOTES.md). Observed codes: film strip holder 1111,
  * mounted-slide holder 1000.
+ *
+ * Scan output is mirrored (device::scan() flips each line so the picture
+ * reads the right way round), so the transferred line starts at the right
+ * edge of the lines read here and hole 0 is the rightmost. Next to it, on
+ * the left of the output, the holder head has a cut-out corner that is just
+ * as bright as an open hole.
  */
 
 namespace scan135::image {
@@ -36,7 +42,7 @@ enum class HolderType : std::uint8_t {
 struct HolderCode {
     bool holder_found{};                  ///< the holder's top edge was found
     std::size_t top_line{};               ///< line of the holder's top edge
-    std::array<bool, kHolderCodeHoles> holes{};  ///< true = hole open (bright), index 0 = leftmost
+    std::array<bool, kHolderCodeHoles> holes{};  ///< true = hole open (bright), index 0 = rightmost in the output
 };
 
 /**
@@ -45,8 +51,8 @@ struct HolderCode {
  * Only the green channel is used. The first line must be above the holder
  * (bright, no holder in the light path), which is the case for a scan from the
  * home position.
- * @param lines Scan lines from the start of the scan (raw or aligned), each
- *        `pixels * channels` samples.
+ * @param lines Scan lines from the start of the scan as scan() delivers them
+ *        (aligned and mirrored), each `pixels * channels` samples.
  * @param pixels Pixels per line.
  * @param channels 3 (RGB) or 4 (RGBI).
  * @param dpi Horizontal and vertical resolution of @p lines.
