@@ -61,6 +61,16 @@ struct DustOptions {
     std::size_t grow{1};            ///< mask growth in pixels
     std::size_t search{14};         ///< how far to look for clean pixels when filling
     Sample min_film_level{2000};    ///< clean IR below this is no film (holder, mask): left alone
+
+    /** @brief Memberwise equality (exact, also for the floating-point fields). */
+    friend auto operator==(const DustOptions& a, const DustOptions& b) noexcept -> bool
+    {
+        return a.radius == b.radius && a.threshold == b.threshold && a.min_drop == b.min_drop &&
+               a.dense_fraction == b.dense_fraction && a.opaque == b.opaque && a.grow == b.grow &&
+               a.search == b.search && a.min_film_level == b.min_film_level;
+    }
+    /** @brief Negation of operator==. */
+    friend auto operator!=(const DustOptions& a, const DustOptions& b) noexcept -> bool { return !(a == b); }
 };
 
 /**
@@ -105,7 +115,12 @@ public:
     DustRemover(std::size_t width, const DustOptions& options, Output output);
     DustRemover(const DustRemover&) = delete;
     auto operator=(const DustRemover&) -> DustRemover& = delete;
+    /** @param other Left empty: it may only be destroyed or assigned to. */
     DustRemover(DustRemover&& other) noexcept;
+    /**
+     * @param other Left empty: it may only be destroyed or assigned to.
+     * @return This filter.
+     */
     auto operator=(DustRemover&& other) noexcept -> DustRemover&;
     ~DustRemover();
 
@@ -116,6 +131,15 @@ public:
      * @throws std::logic_error after finish().
      */
     void push(const Line& rgbi);
+
+    /**
+     * @brief Feeds the next line from any buffer, without copying it into a vector first.
+     * @param rgbi Points to @p size samples, R,G,B,IR.
+     * @param size Must be `width * 4`.
+     * @throws std::invalid_argument for a wrong length or a null @p rgbi.
+     * @throws std::logic_error after finish().
+     */
+    void push(const Sample* rgbi, std::size_t size);
 
     /**
      * @brief Emits the remaining lines. Every pushed line has been emitted afterwards.

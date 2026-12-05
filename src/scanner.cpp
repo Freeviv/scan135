@@ -30,7 +30,7 @@ struct ModeSettings {
     device::ScanOptions options;
 };
 
-auto checked(std::unique_ptr<usb::Transport> transport) -> std::unique_ptr<usb::Transport>
+auto checked(std::shared_ptr<usb::Transport> transport) -> std::shared_ptr<usb::Transport>
 {
     if (!transport) {
         throw std::invalid_argument("Scanner: no transport");
@@ -41,7 +41,7 @@ auto checked(std::unique_ptr<usb::Transport> transport) -> std::unique_ptr<usb::
 } // namespace
 
 struct Scanner::Impl {
-    Impl(std::unique_ptr<usb::Transport> t, config::DeviceConfig m, device::MotionTiming mt)
+    Impl(std::shared_ptr<usb::Transport> t, config::DeviceConfig m, device::MotionTiming mt)
         : transport(checked(std::move(t))), model(std::move(m)), timing(std::move(mt)), protocol(*transport)
     {
         if (!timing.sleep) {
@@ -66,19 +66,19 @@ struct Scanner::Impl {
             device::reinitialise(protocol, device::make_power_on_plan(model.resolve(""), power_on_options)));
     }
 
-    std::unique_ptr<usb::Transport> transport; // before protocol, which points to it
+    std::shared_ptr<usb::Transport> transport; // before protocol, which points to it
     config::DeviceConfig model;
     device::MotionTiming timing;
     genesys::Protocol protocol;
     device::PowerOnOptions power_on_options; ///< as last passed to initialise()
 };
 
-Scanner::Scanner(std::unique_ptr<usb::Transport> transport, config::DeviceConfig model)
+Scanner::Scanner(std::shared_ptr<usb::Transport> transport, config::DeviceConfig model)
     : Scanner(std::move(transport), std::move(model), device::default_motion_timing())
 {
 }
 
-Scanner::Scanner(std::unique_ptr<usb::Transport> transport, config::DeviceConfig model, device::MotionTiming timing)
+Scanner::Scanner(std::shared_ptr<usb::Transport> transport, config::DeviceConfig model, device::MotionTiming timing)
     : impl_(std::make_unique<Impl>(std::move(transport), std::move(model), std::move(timing)))
 {
 }
@@ -121,7 +121,8 @@ auto Scanner::holder() -> HolderPosition
     return device::holder_at_entrance(impl_->protocol) ? HolderPosition::AtEntrance : HolderPosition::None;
 }
 
-auto Scanner::load_holder(std::chrono::milliseconds timeout, const std::function<void(LoadPrompt)>& prompt) -> bool
+auto Scanner::load_holder(std::chrono::milliseconds timeout, const std::function<void(LoadPrompt)>& prompt,
+                          const std::function<bool()>& cancelled) -> bool
 {
     if (!initialised()) {
         throw ProtocolError("scanner is not initialised (call initialise() first)");
@@ -137,7 +138,7 @@ auto Scanner::load_holder(std::chrono::milliseconds timeout, const std::function
             prompt(LoadPrompt::RemoveHolder);
         }
         while (holder() != HolderPosition::None) {
-            if (waited >= timeout) {
+            if (waited >= timeout || (cancelled && cancelled())) {
                 return false;
             }
             impl_->timing.sleep(kSlotPoll);
@@ -149,7 +150,7 @@ auto Scanner::load_holder(std::chrono::milliseconds timeout, const std::function
         prompt(LoadPrompt::InsertHolder);
     }
     for (;;) {
-        if (waited >= timeout) {
+        if (waited >= timeout || (cancelled && cancelled())) {
             return false;
         }
         const auto slice = std::min(device::kEventSlice, timeout - waited);
@@ -209,9 +210,10 @@ auto Scanner::scan(const genesys::ScanRequest& request, const device::Calibratio
                         settings.options, impl_->timing, sink);
 }
 
-auto Scanner::wait_for_event(std::chrono::milliseconds timeout) -> std::optional<device::DeviceEvent>
+auto Scanner::wait_for_event(std::chrono::milliseconds timeout, const std::function<bool()>& cancelled)
+    -> std::optional<device::DeviceEvent>
 {
-    return device::wait_for_event(*impl_->transport, timeout);
+    return device::wait_for_event(*impl_->transport, timeout, cancelled);
 }
 
 auto Scanner::protocol() noexcept -> genesys::Protocol&

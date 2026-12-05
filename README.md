@@ -137,6 +137,43 @@ Open hardware questions are tracked at the end of [NOTES.md](NOTES.md#open-quest
   device half configured.
 - Every unit gets unit tests; hardware access goes through the abstract
   `usb::Transport` so it can be mocked.
+- Every public declaration has a Doxygen comment; the `scan135_docs` target fails on
+  any warning and must build before a change is committed.
+
+### Embedding: bindings, plugins, subprojects
+
+The library is also built into other projects (the Python bindings, plugins, CMake
+subprojects). These rules keep that working; a change must not undo them.
+
+- **Position-independent always.** `scan135_configure_target()` sets
+  `POSITION_INDEPENDENT_CODE ON` for every target, unconditionally. Never tie it to an
+  option such as `SCAN135_ENABLE_HARDENING`: the static libraries must link into
+  shared objects.
+- **Install rules are opt-in and in a component.** Every `install()` sits inside
+  `if(SCAN135_INSTALL)` (default `PROJECT_IS_TOP_LEVEL`) and names a `COMPONENT`
+  (`scan135_development` for headers, libraries and CMake files, `scan135_tools` for
+  programs), so a parent project's install never ships scan135's files.
+- **Line data from any buffer.** Every public function that takes a line of samples as
+  `const std::vector<…>&` also takes `(const Sample* data, std::size_t size)`; the vector
+  overload forwards to the pointer one. (C++17 has no `std::span`.) Null data throws
+  `std::invalid_argument`.
+- **Long waits are cancellable.** Every call that can wait on the user or the device for
+  more than a second takes an optional `std::function<bool()> cancelled`
+  (`device::CancelCheck`), asks it at least every `device::kEventSlice` and returns as on
+  timeout when it says true. Callbacks into the caller (line sinks, outputs) may throw to
+  abort; the documentation says what state that leaves.
+- **Value types compare.** Public plain structs (requests, options, results such as
+  `ScanRequest`, `Frame`, `DeviceEvent`, `DustOptions`) have memberwise `operator==` and
+  `operator!=` as hidden friends. A new field goes into the comparison and its test.
+- **Limits are public, and there is only one copy.** Values a caller needs to offer or
+  check choices (`genesys::kSupportedDpi`, `kHolderAreaInches`, `max_scan_lines()`) are
+  declared in the public headers, and the library's own checks use those declarations,
+  not private copies in a `.cpp`.
+- **Caller-implemented interfaces are shared.** Objects a caller may implement in
+  another language (`usb::Transport`) are taken as `std::shared_ptr`, so the caller can
+  keep its own reference; a `std::unique_ptr` still converts.
+- **Names for display are consistent.** Strings from `to_string()` functions are lower
+  case ("holder inserted", "eject button").
 
 ## License
 

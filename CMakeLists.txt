@@ -18,6 +18,7 @@ option(SCAN135_WITH_TIFF            "Build the TIFF writer (needs zlib)"        
 option(SCAN135_BUILD_TOOLS          "Build command line tools (needs libusb)"      ${PROJECT_IS_TOP_LEVEL})
 option(SCAN135_BUILD_EXAMPLES       "Build the example programs (needs libusb, zlib)" ${PROJECT_IS_TOP_LEVEL})
 option(SCAN135_BUILD_TESTS          "Build unit tests (fetches GoogleTest)"    ${PROJECT_IS_TOP_LEVEL})
+option(SCAN135_INSTALL              "Add the install rules (headers, libraries, CMake package)" ${PROJECT_IS_TOP_LEVEL})
 option(SCAN135_BUILD_DOCS           "Add the 'scan135_docs' target (needs Doxygen)" ${PROJECT_IS_TOP_LEVEL})
 option(SCAN135_WARNINGS_AS_ERRORS   "Treat compiler warnings as errors"            OFF)
 option(SCAN135_ENABLE_HARDENING     "Enable compiler/linker hardening flags"       ON)
@@ -81,7 +82,7 @@ if(SCAN135_BUILD_DOCS)
         set(DOXYGEN_WARN_AS_ERROR FAIL_ON_WARNINGS)
         set(DOXYGEN_QUIET YES)
         doxygen_add_docs(scan135_docs ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/docs/library.md
-            ${PROJECT_SOURCE_DIR}/README.md ${PROJECT_SOURCE_DIR}/NOTES.md
+            ${PROJECT_SOURCE_DIR}/README.md ${PROJECT_SOURCE_DIR}/NOTES.md ${PROJECT_SOURCE_DIR}/CHANGELOG.md
             COMMENT "API reference (Doxygen)")
     else()
         message(STATUS "Doxygen not found: no 'scan135_docs' target")
@@ -96,19 +97,28 @@ endif()
 # ---------------------------------------------------------------------------
 # Install
 # ---------------------------------------------------------------------------
-install(DIRECTORY include/scan135 DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(FILES ${PROJECT_BINARY_DIR}/include/scan135/version.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/scan135)
+# Off by default as a subproject, so a parent's install (e.g. a Python wheel)
+# does not ship scan135's development files. When on, every rule is in the
+# component scan135_development; a parent can still leave it out with
+# cmake --install --component <its own>.
+if(SCAN135_INSTALL)
+    install(DIRECTORY include/scan135 DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT scan135_development)
+    install(FILES ${PROJECT_BINARY_DIR}/include/scan135/version.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/scan135
+        COMPONENT scan135_development)
 
-# find_package(scan135) support: targets scan135::core, scan135::tiff, scan135::usb.
-include(CMakePackageConfigHelpers)
-set(SCAN135_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/scan135)
-install(EXPORT scan135Targets NAMESPACE scan135:: DESTINATION ${SCAN135_CMAKE_DIR})
-configure_package_config_file(cmake/scan135Config.cmake.in
-    ${CMAKE_CURRENT_BINARY_DIR}/scan135Config.cmake
-    INSTALL_DESTINATION ${SCAN135_CMAKE_DIR})
-write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/scan135ConfigVersion.cmake
-    COMPATIBILITY SameMinorVersion)  # 0.x: minor versions may break the API
-install(FILES
-    ${CMAKE_CURRENT_BINARY_DIR}/scan135Config.cmake
-    ${CMAKE_CURRENT_BINARY_DIR}/scan135ConfigVersion.cmake
-    DESTINATION ${SCAN135_CMAKE_DIR})
+    # find_package(scan135) support: targets scan135::core, scan135::tiff, scan135::usb.
+    include(CMakePackageConfigHelpers)
+    set(SCAN135_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/scan135)
+    install(EXPORT scan135Targets NAMESPACE scan135:: DESTINATION ${SCAN135_CMAKE_DIR}
+        COMPONENT scan135_development)
+    configure_package_config_file(cmake/scan135Config.cmake.in
+        ${CMAKE_CURRENT_BINARY_DIR}/scan135Config.cmake
+        INSTALL_DESTINATION ${SCAN135_CMAKE_DIR})
+    write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/scan135ConfigVersion.cmake
+        COMPATIBILITY SameMinorVersion)  # 0.x: minor versions may break the API
+    install(FILES
+        ${CMAKE_CURRENT_BINARY_DIR}/scan135Config.cmake
+        ${CMAKE_CURRENT_BINARY_DIR}/scan135ConfigVersion.cmake
+        DESTINATION ${SCAN135_CMAKE_DIR}
+        COMPONENT scan135_development)
+endif()

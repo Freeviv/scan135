@@ -51,17 +51,25 @@ namespace scan135::image {
 
 /** @brief A frame in scan pixels: columns [x, x + width), lines [y, y + height). */
 struct Frame {
-    std::size_t x{};
-    std::size_t y{};
-    std::size_t width{};
-    std::size_t height{};
-    bool empty{}; ///< the window holds no film
+    std::size_t x{};      ///< first column
+    std::size_t y{};      ///< first line
+    std::size_t width{};  ///< columns
+    std::size_t height{}; ///< lines
+    bool empty{};         ///< the window holds no film
+
+    /** @brief Memberwise equality. */
+    friend auto operator==(const Frame& a, const Frame& b) noexcept -> bool
+    {
+        return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height && a.empty == b.empty;
+    }
+    /** @brief Negation of operator==. */
+    friend auto operator!=(const Frame& a, const Frame& b) noexcept -> bool { return !(a == b); }
 };
 
 /** @brief What FrameFinder found. */
 struct FrameLayout {
-    HolderType holder{HolderType::Unknown};
-    std::vector<Frame> frames; ///< top to bottom
+    HolderType holder{HolderType::Unknown}; ///< from the code holes in the holder head
+    std::vector<Frame> frames;              ///< top to bottom
 };
 
 /** @brief Parameters of the frame search. */
@@ -87,7 +95,12 @@ public:
     FrameFinder(std::size_t width, std::size_t channels, unsigned dpi, const FrameOptions& options = {});
     FrameFinder(const FrameFinder&) = delete;
     auto operator=(const FrameFinder&) -> FrameFinder& = delete;
+    /** @param other Left empty: it may only be destroyed or assigned to. */
     FrameFinder(FrameFinder&& other) noexcept;
+    /**
+     * @param other Left empty: it may only be destroyed or assigned to.
+     * @return This finder.
+     */
     auto operator=(FrameFinder&& other) noexcept -> FrameFinder&;
     ~FrameFinder();
 
@@ -98,6 +111,15 @@ public:
      * @throws std::logic_error after finish().
      */
     void push(const Line& line);
+
+    /**
+     * @brief Feeds the next line from any buffer, without copying it into a vector first.
+     * @param line Points to @p size samples.
+     * @param size Must be `width * channels`.
+     * @throws std::invalid_argument for a wrong length or a null @p line.
+     * @throws std::logic_error after finish().
+     */
+    void push(const Sample* line, std::size_t size);
 
     /**
      * @brief Finds the frames in the lines pushed so far.
@@ -137,6 +159,14 @@ public:
      * @throws std::invalid_argument for a wrong length.
      */
     void push(const Line& line);
+
+    /**
+     * @brief Feeds the next scan line from any buffer, without copying it into a vector first.
+     * @param line Points to @p size samples.
+     * @param size Must be `width * channels`.
+     * @throws std::invalid_argument for a wrong length or a null @p line.
+     */
+    void push(const Sample* line, std::size_t size);
 
     /** @return Scan lines pushed so far. */
     [[nodiscard]] auto lines() const noexcept -> std::size_t { return line_; }

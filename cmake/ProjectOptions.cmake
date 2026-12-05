@@ -56,8 +56,6 @@ function(scan135_enable_hardening target)
         return()
     endif()
 
-    set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
-
     if(MSVC)
         target_compile_options(${target} PRIVATE /sdl /guard:cf)
         target_link_options(${target} PRIVATE /guard:cf)
@@ -128,7 +126,9 @@ endfunction()
 # ---------------------------------------------------------------------------
 function(scan135_configure_target target)
     target_compile_features(${target} PUBLIC cxx_std_17)
-    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+    # Always position-independent, also without hardening: the static libraries
+    # must link into shared objects (Python extensions, plugins).
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
     scan135_set_warnings(${target})
     scan135_enable_hardening(${target})
     scan135_enable_sanitizers(${target})

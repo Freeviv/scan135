@@ -98,6 +98,31 @@ TEST(SlopeTable, BytesAreLittleEndian)
     EXPECT_EQ(slope_table_address(3), 0x1000C000U);
 }
 
+TEST(ScanPlan, PublishesTheResolutionsAndTheLineLimit)
+{
+    EXPECT_THAT(kSupportedDpi, ElementsAre(600U, 1200U, 1800U, 2400U, 3600U, 7200U));
+    for (const unsigned dpi : kSupportedDpi) {
+        SCOPED_TRACE(dpi);
+        EXPECT_TRUE(is_supported_dpi(dpi));
+        EXPECT_EQ(max_scan_lines(dpi), kHolderAreaInches * dpi);
+        EXPECT_NO_THROW(static_cast<void>(plan_scan({dpi, FilmMode::Positive, false, max_scan_lines(dpi)})));
+        EXPECT_THROW(static_cast<void>(plan_scan({dpi, FilmMode::Positive, false, max_scan_lines(dpi) + 1})),
+                     std::invalid_argument);
+    }
+    EXPECT_FALSE(is_supported_dpi(300));
+    EXPECT_THROW(static_cast<void>(max_scan_lines(300)), std::invalid_argument);
+}
+
+TEST(ScanRequest, ComparesAllFields)
+{
+    const ScanRequest r{1200, FilmMode::Negative, true, 100};
+    EXPECT_EQ(r, (ScanRequest{1200, FilmMode::Negative, true, 100}));
+    EXPECT_NE(r, (ScanRequest{1200, FilmMode::Negative, true, 101}));
+    EXPECT_NE(r, (ScanRequest{1200, FilmMode::Negative, false, 100}));
+    EXPECT_NE(r, (ScanRequest{1200, FilmMode::Positive, true, 100}));
+    EXPECT_NE(r, (ScanRequest{600, FilmMode::Negative, true, 100}));
+}
+
 TEST(ScanPlan, LineCountCoversColourDelays)
 {
     const ScanPlan plain = plan_scan({600, FilmMode::Positive, false, 6000});

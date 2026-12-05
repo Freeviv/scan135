@@ -15,7 +15,6 @@ constexpr unsigned kStaggeredLineTimeFactor = 2;
 constexpr std::size_t kStaggeredLines = 4;
 constexpr int kLineSpace = -24;  // INI LineSpace (7200 dpi units)
 constexpr unsigned kHwDpi = 7200;
-constexpr std::size_t kAreaPageInches = 10;  // INI AreaPage = 72000 lines at 7200 dpi
 
 // Captured scan acceleration ramp (600 dpi without IR, the fastest scan),
 // entries 0..115; entry 116 onwards is the plateau 1166 in that capture.
@@ -191,12 +190,20 @@ auto slope_table_bytes(const SlopeTable& table) -> usb::Bytes
     return out;
 }
 
+auto max_scan_lines(unsigned dpi) -> std::size_t
+{
+    if (!is_supported_dpi(dpi)) {
+        throw std::invalid_argument("unsupported resolution: " + std::to_string(dpi) + " dpi");
+    }
+    return kHolderAreaInches * dpi;
+}
+
 auto plan_scan(const ScanRequest& request) -> ScanPlan
 {
     ScanPlan plan;
     plan.request = request;
     plan.geometry = scan_geometry(request.dpi, request.film);  // validates dpi
-    const std::size_t max_lines = kAreaPageInches * request.dpi;
+    const std::size_t max_lines = kHolderAreaInches * request.dpi;
     if (request.lines == 0 || request.lines > max_lines) {
         throw std::invalid_argument("plan_scan: lines must be in [1, " + std::to_string(max_lines) + "]");
     }

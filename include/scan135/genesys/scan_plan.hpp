@@ -80,12 +80,31 @@ using SlopeTable = std::array<std::uint16_t, kSlopeTableEntries>; ///< step peri
  */
 [[nodiscard]] auto slope_table_bytes(const SlopeTable& table) -> usb::Bytes;
 
+/** @brief Length of the scannable holder area in inches (model file AreaPage = 72000 lines at 7200 dpi). */
+inline constexpr std::size_t kHolderAreaInches = 10;
+
+/**
+ * @brief The most lines a scan can have: the whole holder area.
+ * @param dpi A supported resolution (kSupportedDpi).
+ * @return kHolderAreaInches * dpi, the upper limit of ScanRequest::lines.
+ * @throws std::invalid_argument for an unsupported resolution.
+ */
+[[nodiscard]] auto max_scan_lines(unsigned dpi) -> std::size_t;
+
 /** @brief What to scan. */
 struct ScanRequest {
     unsigned dpi{600};                 ///< 600, 1200, 1800, 2400, 3600 or 7200
     FilmMode film{FilmMode::Positive}; ///< positive or negative film
     bool infrared{false};              ///< add an IR channel (a second exposure per line)
     std::size_t lines{};  ///< aligned output lines wanted (per exposure)
+
+    /** @brief Memberwise equality. */
+    friend auto operator==(const ScanRequest& a, const ScanRequest& b) noexcept -> bool
+    {
+        return a.dpi == b.dpi && a.film == b.film && a.infrared == b.infrared && a.lines == b.lines;
+    }
+    /** @brief Negation of operator==. */
+    friend auto operator!=(const ScanRequest& a, const ScanRequest& b) noexcept -> bool { return !(a == b); }
 };
 
 /** @brief Everything computed for one scan. */

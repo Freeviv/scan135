@@ -9,8 +9,6 @@ namespace scan135::genesys {
 
 namespace {
 
-// OpticFilm.ini SupportWhichDPI=2016 (bits 5..10); all six verified by the recording02 sweep.
-constexpr std::array<unsigned, 6> kSupportedDpi{600, 1200, 1800, 2400, 3600, 7200};
 constexpr unsigned kMaxBinnedDpi = 1800;  ///< above this the CCD reads at full resolution
 constexpr unsigned kStaggeredDpi = 7200;
 constexpr unsigned kDpisetDivisor = 3;

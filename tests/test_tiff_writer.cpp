@@ -321,6 +321,28 @@ TEST(TiffWriter, RejectsInvalidFormats)
     EXPECT_THROW(TiffWriter(out, f), std::invalid_argument);
 }
 
+TEST(TiffWriter, BufferAndVectorLinesWriteTheSameFile)
+{
+    for (const auto compression : {TiffCompression::None, TiffCompression::Deflate}) {
+        const TiffFormat format = small(3, compression);
+        std::ostringstream out;
+        TiffWriter writer(out, format);
+        for (std::uint32_t y = 0; y < format.height; ++y) {
+            const auto line = pattern_line(format.width, format.channels, y);
+            writer.write_line(line.data(), line.size());
+        }
+        writer.finish();
+        EXPECT_EQ(out.str(), write_pattern(format).file);
+    }
+}
+
+TEST(TiffWriter, RejectsANullBuffer)
+{
+    std::ostringstream out;
+    TiffWriter writer(out, small(3, TiffCompression::None));
+    EXPECT_THROW(writer.write_line(nullptr, 21), std::invalid_argument);
+}
+
 TEST(TiffWriter, RejectsWrongLineLengthAndLineCounts)
 {
     std::ostringstream out;

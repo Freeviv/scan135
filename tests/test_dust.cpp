@@ -115,6 +115,35 @@ TEST(DustOptions, ScaleWithTheResolution)
     EXPECT_THROW(static_cast<void>(dust_options_for(0)), std::invalid_argument);
 }
 
+TEST(DustOptions, ComparesAllFields)
+{
+    const DustOptions a = dust_options_for(2400);
+    EXPECT_EQ(a, dust_options_for(2400));
+    EXPECT_NE(a, dust_options_for(7200));
+    DustOptions b = a;
+    b.threshold = 0.9;
+    EXPECT_NE(a, b);
+    b = a;
+    b.min_film_level = 1;
+    EXPECT_NE(a, b);
+}
+
+TEST(DustRemover, BufferAndVectorLinesGiveTheSameResult)
+{
+    Image image = gradient(40, 30);
+    speck(image, 20, 15, 2.5, 0.0);
+    const Result expected = run(image, small_options());
+
+    std::vector<Line> lines;
+    DustRemover remover(image.width, small_options(), [&lines](const Line& line) { lines.push_back(line); });
+    for (const auto& line : image.lines) {
+        remover.push(line.data(), line.size());
+    }
+    remover.finish();
+    EXPECT_EQ(lines, expected.lines);
+    EXPECT_EQ(remover.stats().filled, expected.stats.filled);
+}
+
 TEST(DustRemover, CleanFilmPassesUnchanged)
 {
     const Image image = gradient(60, 50);

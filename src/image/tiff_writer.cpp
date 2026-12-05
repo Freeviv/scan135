@@ -172,23 +172,33 @@ TiffWriter::TiffWriter(std::ostream& out, TiffFormat format) : out_(&out), forma
 
 void TiffWriter::write_line(const std::vector<std::uint16_t>& samples)
 {
+    write_line(samples.data(), samples.size());
+}
+
+void TiffWriter::write_line(const std::uint16_t* samples, std::size_t size)
+{
     if (finished_ || lines_ >= format_.height) {
         throw std::logic_error("TIFF: more lines than the image height");
     }
-    if (samples.size() != std::size_t{format_.width} * format_.channels) {
-        throw std::invalid_argument("TIFF: line has " + std::to_string(samples.size()) + " samples, expected " +
+    if (size != std::size_t{format_.width} * format_.channels) {
+        throw std::invalid_argument("TIFF: line has " + std::to_string(size) + " samples, expected " +
                                     std::to_string(std::size_t{format_.width} * format_.channels));
     }
-    const std::vector<std::uint16_t>* line = &samples;
+    if (samples == nullptr) {
+        throw std::invalid_argument("TIFF: no line data");
+    }
+    const std::uint16_t* line = samples;
     if (format_.compression == TiffCompression::Deflate) {
         // Predictor 2: every sample minus the same channel of the pixel before (mod 2^16).
-        predicted_ = samples;
-        for (std::size_t i = predicted_.size(); i-- > format_.channels;) {
+        predicted_.assign(samples, samples + size); // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+        for (std::size_t i = size; i-- > format_.channels;) {
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
             predicted_[i] = static_cast<std::uint16_t>(samples[i] - samples[i - format_.channels]);
         }
-        line = &predicted_;
+        line = predicted_.data();
     }
-    for (const auto sample : *line) {
+    for (std::size_t i = 0; i < size; ++i) {
+        const std::uint16_t sample = line[i]; // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
         strip_.push_back(static_cast<std::uint8_t>(sample & 0xFFU));
         strip_.push_back(static_cast<std::uint8_t>(sample >> 8U));
     }

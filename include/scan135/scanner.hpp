@@ -71,11 +71,16 @@ class Scanner {
 public:
     /**
      * @brief Takes an open transport and the scanner's model file, with real waits.
+     *
+     * The transport is shared: a std::unique_ptr passes ownership over, a
+     * std::shared_ptr lets the caller keep a reference (e.g. a transport
+     * implemented in another language whose object must stay owned there).
+     * The transport then lives as long as its last owner.
      * @param transport usb::LibusbTransport::open() or a test double; must not be null.
      * @param model The model file, e.g. from load_model().
      * @throws std::invalid_argument for a null transport.
      */
-    Scanner(std::unique_ptr<usb::Transport> transport, config::DeviceConfig model);
+    Scanner(std::shared_ptr<usb::Transport> transport, config::DeviceConfig model);
 
     /**
      * @brief As above, with the waits and timeouts of motor moves given.
@@ -84,7 +89,7 @@ public:
      * @param timing Waits and timeouts; tests pass one with a fake sleep.
      * @throws std::invalid_argument for a null transport or a timing without sleep function.
      */
-    Scanner(std::unique_ptr<usb::Transport> transport, config::DeviceConfig model, device::MotionTiming timing);
+    Scanner(std::shared_ptr<usb::Transport> transport, config::DeviceConfig model, device::MotionTiming timing);
 
     Scanner(const Scanner&) = delete;                    ///< not copyable
     auto operator=(const Scanner&) -> Scanner& = delete; ///< not copyable
@@ -147,10 +152,15 @@ public:
      *
      * @param timeout How long to wait for the user in total.
      * @param prompt Called when the user has to act (optional).
-     * @return true if a holder is inside, false if nothing happened within @p timeout.
+     * @param cancelled Asked at least every 250 ms while waiting for the user
+     *        (optional); true ends the wait as a timeout would. The feed itself,
+     *        once started, is not interrupted.
+     * @return true if a holder is inside, false if nothing happened within
+     *         @p timeout or the wait was cancelled. Nothing has moved then.
      * @throws ProtocolError if the scanner is not initialised or the feed fails.
      */
-    auto load_holder(std::chrono::milliseconds timeout, const std::function<void(LoadPrompt)>& prompt = {}) -> bool;
+    auto load_holder(std::chrono::milliseconds timeout, const std::function<void(LoadPrompt)>& prompt = {},
+                     const std::function<bool()>& cancelled = {}) -> bool;
 
     /**
      * @brief Pushes the holder out at the front; moves the motor.
@@ -194,6 +204,10 @@ public:
      * Needs a holder inside; it is home again when the function returns.
      * @param request What to scan.
      * @param sink Receives every output line as it arrives; runs inside the USB read loop.
+     *        It may throw to abort the scan: the scan is ended, lamp off, clocks and
+     *        GPIOs restored, and the exception propagates unchanged at once. The
+     *        scanner then drives the holder home by itself, within seconds
+     *        (docs/library.md, "Stopping a scan").
      * @return Calibration, line counts and status values.
      * @throws std::invalid_argument for an unsupported request (before device access),
      *         ProtocolError on device errors and timeouts.
@@ -215,9 +229,11 @@ public:
     /**
      * @brief Waits for the next button press or holder insertion.
      * @param timeout How long to wait.
-     * @return The event, or std::nullopt after @p timeout.
+     * @param cancelled Asked at least every 250 ms (optional); true ends the wait.
+     * @return The event, or std::nullopt after @p timeout or when cancelled.
      */
-    [[nodiscard]] auto wait_for_event(std::chrono::milliseconds timeout) -> std::optional<device::DeviceEvent>;
+    [[nodiscard]] auto wait_for_event(std::chrono::milliseconds timeout, const std::function<bool()>& cancelled = {})
+        -> std::optional<device::DeviceEvent>;
 
     /** @name Lower layers */
     /** @brief @{ */

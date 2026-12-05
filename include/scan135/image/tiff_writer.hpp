@@ -63,6 +63,16 @@ public:
     void write_line(const std::vector<std::uint16_t>& samples);
 
     /**
+     * @brief Writes one line from any buffer, without copying it into a vector first.
+     * @param samples Points to @p size samples, pixel-interleaved.
+     * @param size Must be `width * channels`.
+     * @throws std::invalid_argument for a wrong length or a null @p samples.
+     * @throws std::logic_error after `height` lines or finish().
+     * @throws std::runtime_error on a write error.
+     */
+    void write_line(const std::uint16_t* samples, std::size_t size);
+
+    /**
      * @brief Writes the last strip and the IFD.
      *
      * Without it the file has no IFD and no reader will open it.

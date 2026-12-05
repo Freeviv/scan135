@@ -472,6 +472,13 @@ The driver also dumps all registers before starting; that read is skipped.
   the return through its idle polling (recording01: still 0xF1 10 s after the scan, 0xF8 at the next status read
   21 s after it). `scan()` does the same and then polls 0x101 until MOTORENB clears (`wait_for_holder_home()`, 60 s
   timeout, then motor off), so `eject` can follow directly.
+- **Aborted scan (2026-12-05)**: the line sink threw after 1500 of 6000 lines (600 dpi positive, no IR, freshly
+  fed empty holder after `init` without a holder). `scan()`'s error path (end-scan, lamp off, clocks and GPIOs
+  restored at once, no wait) left the ASIC driving the holder home by itself: 0x101 = A1 right after the abort,
+  A9 (home sensor) after 4.8 s, E8 (motor off, FEEDFSH and home sensor set) after 5.0 s; 0x31 = F7 throughout. The
+  holder came back to the start (user). E8 differs from the F8 after a complete scan in bit 0x10 (meaning unknown).
+  Not tried: an abort after "power cycle + init with the holder inside", the state in which restoring the GPIOs
+  during the return stopped the holder early (above).
 - **Horizontal mirror**: the model file sets `HorizontalMirror=1`; `scan()` reverses the pixel order of every aligned
   line (`scan_options()`), the `.raw` stream stays as read. **Checked on the hardware 2026-11-30**: with the mirror
   the empty 6-frame strip holder looks as seen from the top (user). Same run: `scan` returned with 0xF8 after 43.7 s

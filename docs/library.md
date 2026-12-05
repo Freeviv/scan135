@@ -49,7 +49,14 @@ target_link_libraries(my_app PRIVATE scan135::usb scan135::tiff)
 ```
 
 As a subproject, scan135 builds only its libraries: tools, examples and tests
-(`SCAN135_BUILD_TOOLS`, `SCAN135_BUILD_EXAMPLES`, `SCAN135_BUILD_TESTS`) default to off.
+(`SCAN135_BUILD_TOOLS`, `SCAN135_BUILD_EXAMPLES`, `SCAN135_BUILD_TESTS`) default to off,
+and so do its install rules (`SCAN135_INSTALL`), so installing your project (e.g. a
+Python wheel) does not ship scan135's headers and libraries. Turned on, they are in the
+install component `scan135_development` (`scan135_tools` for `scan135ctl`).
+
+The libraries are always built position-independent, so the static libraries can be
+linked into a shared object (a Python extension, a plugin), with or without
+`SCAN135_ENABLE_HARDENING`.
 
 | Target | Contents | Dependencies |
 |---|---|---|
@@ -146,7 +153,8 @@ missing, not accessible, or claimed by another process). `Scanner` is movable, n
 copyable; the connection is closed when it is destroyed.
 
 Without `scan135::usb` (e.g. with your own transport):
-`Scanner(std::unique_ptr<usb::Transport>, Scanner::load_model(path), timing)`.
+`Scanner(std::shared_ptr<usb::Transport>, Scanner::load_model(path), timing)`
+(a `std::unique_ptr` converts; a `std::shared_ptr` lets the caller keep its own reference).
 
 ### Power-on
 
@@ -178,6 +186,10 @@ bool loaded = scanner.load_holder(std::chrono::seconds{120}, [](scan135::LoadPro
 - Old queued insertion events are discarded; only an insertion while the entrance
   sensor sees a holder counts.
 - Returns `false` if nothing happened within the timeout.
+- A third argument, `std::function<bool()> cancelled`, is asked at least every 250 ms
+  while waiting for the user; returning `true` ends the wait (e.g. on Ctrl+C) and
+  `load_holder()` returns `false` with nothing moved. A feed already started is not
+  interrupted.
 
 `holder()` tells where a holder is (`None`, `AtEntrance`, `Inside`), `eject_holder()`
 pushes it out at the front.
@@ -191,10 +203,10 @@ A scan is described by a `genesys::ScanRequest`:
 
 | Field | Meaning |
 |---|---|
-| `dpi` | 600, 1200, 1800, 2400, 3600 or 7200 |
+| `dpi` | 600, 1200, 1800, 2400, 3600 or 7200 (`genesys::kSupportedDpi`) |
 | `film` | `FilmMode::Positive` or `FilmMode::Negative` (negative: slightly wider window) |
 | `infrared` | `true` adds an IR channel (a second exposure per line) |
-| `lines` | output lines from the holder head, 1 … 10 × dpi (10 inches = the whole holder) |
+| `lines` | output lines from the holder head, 1 … `genesys::max_scan_lines(dpi)` = 10 × dpi (`kHolderAreaInches`: the whole holder) |
 
 ```cpp
 const scan135::genesys::ScanPlan plan = scan135::Scanner::plan(request);
@@ -219,6 +231,15 @@ status values.
 `calibrate(mode)` runs the calibration alone (no holder needed); its result can be
 reused, see [below](#reusing-a-calibration).
 
+**Stopping a scan:** the sink may throw; this is the supported way to abort a scan.
+`scan()` then ends the scan (end-scan command), switches the lamp off, restores the
+clocks and GPIOs and rethrows the sink's exception unchanged, without waiting for the
+holder. The scanner drives the holder home by itself: on the scanner (one abort at
+600 dpi, NOTES.md) it was back about 5 s later. Before the next `scan()` or
+`eject_holder()`, wait until `holder()` is `Inside` and the motor has stopped; `scan()`
+refuses with "motor is running" before that. If the holder does not come back, treat
+it as after a `ProtocolError` ([Errors and device state](#errors-and-device-state)).
+
 **Durations measured on the scanner:** 600 dpi whole holder ~45 s (with IR ~70 s),
 3600 dpi 2 inches ~40 s, 7200 dpi whole holder ~9.5 min, each including calibration
 and the return.
@@ -227,12 +248,17 @@ and the return.
 
 `wait_for_event(timeout)` returns the next button press or holder insertion
 (`device::Event::PositiveButton`, `NegativeButton`, `CustomButton`, `EjectButton`,
-`HolderInserted`), `std::nullopt` on timeout. Mapping buttons to actions is up to the
-application.
+`HolderInserted`), `std::nullopt` on timeout. `wait_for_event(timeout, cancelled)`
+also returns `std::nullopt` once `cancelled()` returns `true` (asked at least every
+250 ms). `device::to_string(kind)` gives a lower-case name ("eject button"). Mapping
+buttons to actions is up to the application.
 
 ## Image data
 
-`sink` receives `const std::vector<std::uint16_t>&`, one line per call, in order:
+`sink` receives `const std::vector<std::uint16_t>&`, one line per call, in order
+(`TiffWriter::write_line()`, `DustRemover::push()`, `FrameFinder::push()` and
+`FrameSplitter::push()` also take a pointer and a size, for data that is not in a
+`std::vector`, e.g. a numpy array):
 
 - **Samples:** pixel-interleaved, `R,G,B` per pixel, or `R,G,B,IR` with
   `infrared`. Width `plan.geometry.output_pixels` pixels.

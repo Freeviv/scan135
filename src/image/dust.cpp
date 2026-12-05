@@ -263,19 +263,23 @@ public:
     {
     }
 
-    void push(const Line& rgbi)
+    void push(const Sample* data, std::size_t size)
     {
         if (finished_) {
             throw std::logic_error("DustRemover: push() after finish()");
         }
-        if (rgbi.size() != width_ * kInChannels) {
-            throw std::invalid_argument("DustRemover: line of " + std::to_string(rgbi.size()) + " samples, expected " +
+        if (size != width_ * kInChannels) {
+            throw std::invalid_argument("DustRemover: line of " + std::to_string(size) + " samples, expected " +
                                         std::to_string(width_ * kInChannels));
         }
-        rows_.push_back(Row{rgbi, {}, {}, {}});
+        if (data == nullptr) {
+            throw std::invalid_argument("DustRemover: no line data");
+        }
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+        rows_.push_back(Row{Line(data, data + size), {}, {}, {}});
         std::vector<Sample> ir(width_);
         for (std::size_t x = 0; x < width_; ++x) {
-            ir[x] = rgbi[(x * kInChannels) + kIr];
+            ir[x] = data[(x * kInChannels) + kIr]; // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
         }
         for (auto& dilated : dilate_.push(horizontal_extreme(ir, options_.radius, true))) {
             on_dilated(dilated);
@@ -507,7 +511,12 @@ DustRemover::~DustRemover() = default;
 
 void DustRemover::push(const Line& rgbi)
 {
-    impl_->push(rgbi);
+    impl_->push(rgbi.data(), rgbi.size());
+}
+
+void DustRemover::push(const Sample* rgbi, std::size_t size)
+{
+    impl_->push(rgbi, size);
 }
 
 void DustRemover::finish()

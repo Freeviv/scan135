@@ -4,7 +4,9 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <string>
 #include <vector>
 
 namespace scan135::device {
@@ -26,7 +28,7 @@ TEST(DecodeEvent, RecordedCodes)
     const DeviceEvent unknown = decode_event(0x99);
     EXPECT_EQ(unknown.kind, Event::Unknown);
     EXPECT_EQ(unknown.code, 0x99);
-    EXPECT_EQ(to_string(Event::EjectButton), "Eject button");
+    EXPECT_EQ(to_string(Event::EjectButton), "eject button");
 }
 
 TEST(WaitForEvent, ReturnsFirstEvent)
@@ -53,6 +55,40 @@ TEST(WaitForEvent, ZeroTimeoutStillPollsOnceWithoutBlockingForever)
     EXPECT_FALSE(wait_for_event(scanner, 0ms).has_value());
     ASSERT_EQ(scanner.interrupt_timeouts.size(), 1U);
     EXPECT_GT(scanner.interrupt_timeouts[0], 0ms); // libusb: 0 = infinite
+}
+
+TEST(DecodeEvent, NamesAreLowerCase)
+{
+    for (const Event e : {Event::HolderInserted, Event::PositiveButton, Event::NegativeButton, Event::CustomButton,
+                          Event::EjectButton, Event::Unknown}) {
+        const std::string name(to_string(e));
+        SCOPED_TRACE(name);
+        EXPECT_FALSE(name.empty());
+        EXPECT_TRUE(std::none_of(name.begin(), name.end(), [](char c) { return c >= 'A' && c <= 'Z'; }));
+    }
+}
+
+TEST(DeviceEvent, ComparesKindAndCode)
+{
+    EXPECT_EQ(decode_event(0x20), (DeviceEvent{Event::PositiveButton, 0x20}));
+    EXPECT_NE(decode_event(0x20), decode_event(0x40));
+    EXPECT_NE((DeviceEvent{Event::Unknown, 0x01}), (DeviceEvent{Event::Unknown, 0x02}));
+}
+
+TEST(WaitForEvent, StopsWhenCancelled)
+{
+    FakeScanner scanner;
+    int asked = 0;
+    EXPECT_FALSE(wait_for_event(scanner, 10s, [&asked] { return ++asked == 3; }).has_value());
+    EXPECT_EQ(asked, 3);
+    EXPECT_EQ(scanner.interrupt_timeouts.size(), 2U); // two slices, then cancelled before the third
+}
+
+TEST(WaitForHolderInsertion, StopsWhenCancelled)
+{
+    FakeScanner scanner;
+    EXPECT_FALSE(wait_for_holder_insertion(scanner, 10s, {}, [] { return true; }));
+    EXPECT_TRUE(scanner.interrupt_timeouts.empty());
 }
 
 TEST(DrainEvents, DiscardsQueuedEvents)

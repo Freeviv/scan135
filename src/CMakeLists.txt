@@ -33,10 +33,12 @@ target_include_directories(scan135_core PUBLIC
 scan135_configure_target(scan135_core)
 
 set_target_properties(scan135_core PROPERTIES EXPORT_NAME core)
-install(TARGETS scan135_core EXPORT scan135Targets
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(SCAN135_INSTALL)
+    install(TARGETS scan135_core EXPORT scan135Targets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT scan135_development
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT scan135_development
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT scan135_development)
+endif()
 
 # ---------------------------------------------------------------------------
 # scan135_tiff: 16-bit TIFF writer and reader (deflate via zlib).
@@ -53,10 +55,12 @@ if(SCAN135_WITH_TIFF)
     scan135_configure_target(scan135_tiff)
 
     set_target_properties(scan135_tiff PROPERTIES EXPORT_NAME tiff)
-    install(TARGETS scan135_tiff EXPORT scan135Targets
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    if(SCAN135_INSTALL)
+        install(TARGETS scan135_tiff EXPORT scan135Targets
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT scan135_development
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT scan135_development
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT scan135_development)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -75,8 +79,10 @@ if(SCAN135_WITH_LIBUSB)
     scan135_configure_target(scan135_usb)
 
     set_target_properties(scan135_usb PROPERTIES EXPORT_NAME usb)
-    install(TARGETS scan135_usb EXPORT scan135Targets
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    if(SCAN135_INSTALL)
+        install(TARGETS scan135_usb EXPORT scan135Targets
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT scan135_development
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT scan135_development
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT scan135_development)
+    endif()
 endif()

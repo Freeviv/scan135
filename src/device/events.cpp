@@ -45,24 +45,28 @@ auto to_string(Event event) noexcept -> std::string_view
     case Event::HolderInserted:
         return "holder inserted";
     case Event::PositiveButton:
-        return "Positive button";
+        return "positive button";
     case Event::NegativeButton:
-        return "Negative button";
+        return "negative button";
     case Event::CustomButton:
-        return "Custom button";
+        return "custom button";
     case Event::EjectButton:
-        return "Eject button";
+        return "eject button";
     case Event::Unknown:
         break;
     }
     return "unknown event";
 }
 
-auto wait_for_event(usb::Transport& transport, std::chrono::milliseconds timeout) -> std::optional<DeviceEvent>
+auto wait_for_event(usb::Transport& transport, std::chrono::milliseconds timeout, const CancelCheck& cancelled)
+    -> std::optional<DeviceEvent>
 {
     // Counting slices instead of reading a clock keeps the wait testable.
     // At least one read, also with a zero timeout.
     for (std::chrono::milliseconds waited{0}; waited == std::chrono::milliseconds{0} || waited < timeout;) {
+        if (cancelled && cancelled()) {
+            return std::nullopt;
+        }
         const auto slice = std::min(kEventSlice, timeout - waited);
         const usb::Bytes data = transport.interrupt_in(kEventSize, std::max(slice, kMinWait));
         if (!data.empty()) {
@@ -83,10 +87,14 @@ auto drain_events(usb::Transport& transport) -> std::size_t
 }
 
 auto wait_for_holder_insertion(usb::Transport& transport, std::chrono::milliseconds timeout,
-                               const std::function<void(const DeviceEvent&)>& on_other) -> bool
+                               const std::function<void(const DeviceEvent&)>& on_other,
+                               const CancelCheck& cancelled) -> bool
 {
     std::chrono::milliseconds waited{0};
     while (waited < timeout) {
+        if (cancelled && cancelled()) {
+            return false;
+        }
         const auto slice = std::min(kEventSlice, timeout - waited);
         const usb::Bytes data = transport.interrupt_in(kEventSize, std::max(slice, kMinWait));
         waited += slice;

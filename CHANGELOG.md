@@ -3,6 +3,33 @@
 All notable changes to scan135. Versions follow [Semantic Versioning](https://semver.org/);
 while the major version is 0, a new minor version may change the API.
 
+## Unreleased
+
+Suggestions from writing the Python bindings (README, "Embedding").
+
+### Added
+
+- `TiffWriter::write_line()`, `DustRemover::push()`, `FrameFinder::push()` and
+  `FrameSplitter::push()` also take a pointer and a size, so data that is not in a
+  `std::vector` (e.g. a numpy array) need not be copied first.
+- An optional `cancelled` callback for `Scanner::load_holder()`,
+  `Scanner::wait_for_event()`, `device::wait_for_event()` and
+  `device::wait_for_holder_insertion()`, asked at least every 250 ms.
+- `operator==` / `!=` for `ScanRequest`, `Frame`, `DeviceEvent` and `DustOptions`.
+- `genesys::kSupportedDpi`, `genesys::kHolderAreaInches` and `genesys::max_scan_lines()`.
+- Documented: a line sink may throw to stop a scan, and what state that leaves.
+
+### Changed
+
+- `Scanner` takes its transport as `std::shared_ptr<usb::Transport>`; a
+  `std::unique_ptr` still converts, so existing code compiles unchanged.
+- `device::to_string(Event)` names are all lower case ("positive button" instead of
+  "Positive button").
+- As a subproject, scan135 no longer adds install rules (`SCAN135_INSTALL`, default on
+  only at top level); when on, they are in the components `scan135_development` and
+  `scan135_tools`.
+- The libraries are position-independent also with `SCAN135_ENABLE_HARDENING=OFF`.
+
 ## 0.1.0-beta.1 — 2026-12-03
 
 First beta: the library scans with the Plustek OpticFilm 135i from Linux, without the

@@ -31,7 +31,7 @@ using ::testing::StartsWith;
 
 using std::chrono::milliseconds;
 
-/** @brief Hands a FakeScanner owned by the test to the Scanner, which wants ownership. */
+/** @brief Hands a FakeScanner owned by the fixture (by value) to the Scanner. */
 class ForwardingTransport : public usb::Transport {
 public:
     explicit ForwardingTransport(FakeScanner& fake) : fake_(&fake) {}
@@ -103,6 +103,21 @@ TEST(Scanner, NeedsATransport)
     EXPECT_THROW(Scanner(nullptr, config::DeviceConfig(config::RegistryIni::parse(kModel), kPlustekVendorId,
                                                       kOpticFilm135iProductId)),
                  std::invalid_argument);
+}
+
+TEST(Scanner, SharesItsTransportWithTheCaller)
+{
+    auto fake = std::make_shared<FakeScanner>();
+    fake->reads[device::kRegStatus] = {kInitialisedIdle};
+    {
+        Scanner scanner(fake, config::DeviceConfig(config::RegistryIni::parse(kModel), kPlustekVendorId,
+                                                   kOpticFilm135iProductId));
+        EXPECT_EQ(fake.use_count(), 2);
+        EXPECT_EQ(&scanner.transport(), fake.get());
+        EXPECT_TRUE(scanner.initialised());
+    }
+    EXPECT_EQ(fake.use_count(), 1); // the caller's reference outlives the scanner
+    EXPECT_THAT(fake->log, ElementsAre("RREG 101"));
 }
 
 TEST(Scanner, LoadModelRefusesAMissingFile)
@@ -199,6 +214,30 @@ TEST_F(ScannerTest, LoadHolderIgnoresAStaleEventAndFeedsOnARealOne)
     EXPECT_TRUE(scanner->load_holder(milliseconds{5000}, record_prompts()));
     EXPECT_THAT(prompts, ElementsAre(LoadPrompt::InsertHolder));
     EXPECT_TRUE(fed());
+}
+
+TEST_F(ScannerTest, LoadHolderStopsWhenCancelled)
+{
+    int asked = 0;
+    EXPECT_FALSE(scanner->load_holder(milliseconds{60000}, record_prompts(), [&asked] { return ++asked == 3; }));
+    EXPECT_EQ(asked, 3);
+    EXPECT_THAT(prompts, ElementsAre(LoadPrompt::InsertHolder));
+    EXPECT_FALSE(fed());
+    EXPECT_LT(fake.interrupt_timeouts.size(), 10U); // drain + two slices, not 240 slices
+}
+
+TEST_F(ScannerTest, LoadHolderStopsWaitingForARemovalWhenCancelled)
+{
+    fake.reads[device::kRegStatus] = {0xD0, 0xD8, 0xD8}; // initialised, a holder resting in the slot
+    EXPECT_FALSE(scanner->load_holder(milliseconds{60000}, record_prompts(), [] { return true; }));
+    EXPECT_THAT(prompts, ElementsAre(LoadPrompt::RemoveHolder));
+    EXPECT_FALSE(fed());
+}
+
+TEST_F(ScannerTest, WaitForEventStopsWhenCancelled)
+{
+    EXPECT_FALSE(scanner->wait_for_event(milliseconds{60000}, [] { return true; }).has_value());
+    EXPECT_THAT(fake.interrupt_timeouts, IsEmpty());
 }
 
 TEST_F(ScannerTest, LoadHolderWaitsForARestingHolderToBePulledOut)

@@ -3,6 +3,7 @@
 
 #include "scan135/genesys/protocol.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -60,10 +61,16 @@ struct ScanGeometry {
 };
 
 /**
- * @brief Whether a resolution is one the Windows application offers.
+ * @brief The resolutions the Windows application offers, ascending.
  *
- * 600, 1200, 1800, 2400, 3600 and 7200 dpi. The scanner INI also has a 300 dpi
- * section, but the application never uses it.
+ * OpticFilm.ini SupportWhichDPI=2016 (bits 5..10); all six verified by the
+ * recording02 sweep. The scanner INI also has a 300 dpi section, but the
+ * application never uses it.
+ */
+inline constexpr std::array<unsigned, 6> kSupportedDpi{600, 1200, 1800, 2400, 3600, 7200};
+
+/**
+ * @brief Whether a resolution is one of kSupportedDpi.
  * @param dpi The resolution.
  * @return true if supported.
  */

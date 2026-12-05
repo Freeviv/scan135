@@ -34,6 +34,14 @@ enum class Event : std::uint8_t {
 struct DeviceEvent {
     Event kind{Event::Unknown}; ///< what happened
     std::uint8_t code{};        ///< the raw event byte
+
+    /** @brief Memberwise equality. */
+    friend auto operator==(const DeviceEvent& a, const DeviceEvent& b) noexcept -> bool
+    {
+        return a.kind == b.kind && a.code == b.code;
+    }
+    /** @brief Negation of operator==. */
+    friend auto operator!=(const DeviceEvent& a, const DeviceEvent& b) noexcept -> bool { return !(a == b); }
 };
 
 /**
@@ -45,22 +53,31 @@ struct DeviceEvent {
 
 /**
  * @param event An event kind.
- * @return A short English name, e.g. "holder inserted".
+ * @return A short English name in lower case, e.g. "holder inserted", "eject button".
  */
 [[nodiscard]] auto to_string(Event event) noexcept -> std::string_view;
 
 inline constexpr std::chrono::milliseconds kEventSlice{250}; ///< length of one interrupt wait; longer waits are split
 
 /**
+ * @brief Asked between the slices of a wait (at least every kEventSlice); true ends the wait.
+ *
+ * Lets a caller interrupt a long wait, e.g. on Ctrl+C. A cancelled wait returns as
+ * on timeout; the caller knows it cancelled. An empty function never cancels.
+ */
+using CancelCheck = std::function<bool()>;
+
+/**
  * @brief Waits for the next event.
  *
  * Empty transfers are ignored, a transfer with several bytes yields its first.
  * @param transport The scanner's transport.
- * @param timeout How long to wait (at least one read is made).
- * @return The event, std::nullopt on timeout.
+ * @param timeout How long to wait (at least one read is made unless @p cancelled is true at once).
+ * @param cancelled Asked before every slice (optional); true ends the wait.
+ * @return The event, std::nullopt on timeout or cancellation.
  */
-[[nodiscard]] auto wait_for_event(usb::Transport& transport, std::chrono::milliseconds timeout)
-    -> std::optional<DeviceEvent>;
+[[nodiscard]] auto wait_for_event(usb::Transport& transport, std::chrono::milliseconds timeout,
+                                  const CancelCheck& cancelled = {}) -> std::optional<DeviceEvent>;
 
 /**
  * @brief Discards events that are already queued.
@@ -78,10 +95,12 @@ auto drain_events(usb::Transport& transport) -> std::size_t;
  * @param transport The scanner's transport.
  * @param timeout How long to wait.
  * @param on_other Receives other events (optional); otherwise they are ignored.
- * @return true on an insertion event, false on timeout.
+ * @param cancelled Asked before every slice (optional); true ends the wait.
+ * @return true on an insertion event, false on timeout or cancellation.
  */
 [[nodiscard]] auto wait_for_holder_insertion(usb::Transport& transport, std::chrono::milliseconds timeout,
-                                             const std::function<void(const DeviceEvent&)>& on_other = {}) -> bool;
+                                             const std::function<void(const DeviceEvent&)>& on_other = {},
+                                             const CancelCheck& cancelled = {}) -> bool;
 
 } // namespace scan135::device
 

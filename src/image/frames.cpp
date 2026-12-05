@@ -382,17 +382,20 @@ public:
     {
     }
 
-    void push(const Line& line)
+    void push(const Sample* line, std::size_t size)
     {
         if (finished_) {
             throw std::logic_error("FrameFinder: push() after finish()");
         }
-        if (line.size() != width_ * channels_) {
+        if (size != width_ * channels_) {
             throw std::invalid_argument("FrameFinder: line length does not match width * channels");
+        }
+        if (line == nullptr) {
+            throw std::invalid_argument("FrameFinder: no line data");
         }
         const std::size_t green = channels_ >= 3 ? kGreen : 0;
         for (std::size_t x = 0; x < width_; ++x) {
-            const Sample* pixel = &line[x * channels_];
+            const Sample* pixel = &line[x * channels_]; // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
             Sample brightest = 0;
             for (std::size_t c = 0; c < channels_; ++c) {
                 brightest = std::max(brightest, pixel[c]); // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
@@ -557,7 +560,12 @@ FrameFinder::~FrameFinder() = default;
 
 void FrameFinder::push(const Line& line)
 {
-    impl_->push(line);
+    impl_->push(line.data(), line.size());
+}
+
+void FrameFinder::push(const Sample* line, std::size_t size)
+{
+    impl_->push(line, size);
 }
 
 auto FrameFinder::finish() -> FrameLayout
@@ -588,8 +596,16 @@ FrameSplitter::FrameSplitter(std::size_t width, std::size_t channels, std::vecto
 
 void FrameSplitter::push(const Line& line)
 {
-    if (line.size() != width_ * channels_) {
+    push(line.data(), line.size());
+}
+
+void FrameSplitter::push(const Sample* line, std::size_t size)
+{
+    if (size != width_ * channels_) {
         throw std::invalid_argument("FrameSplitter: line length does not match width * channels");
+    }
+    if (line == nullptr) {
+        throw std::invalid_argument("FrameSplitter: no line data");
     }
     const std::size_t y = line_++;
     while (next_ < frames_.size() && y >= frames_[next_].y + frames_[next_].height) {
@@ -599,8 +615,8 @@ void FrameSplitter::push(const Line& line)
         return;
     }
     const Frame& f = frames_[next_];
-    const auto begin = line.begin() + static_cast<std::ptrdiff_t>(f.x * channels_);
-    output_(order_[next_], Line(begin, begin + static_cast<std::ptrdiff_t>(f.width * channels_)));
+    const Sample* begin = line + (f.x * channels_);                             // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    output_(order_[next_], Line(begin, begin + (f.width * channels_))); // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
 }
 
 } // namespace scan135::image

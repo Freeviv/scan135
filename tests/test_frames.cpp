@@ -84,6 +84,16 @@ public:
         return finder.finish();
     }
 
+    /** @brief As layout(), with the lines pushed straight from the pixel buffer. */
+    [[nodiscard]] auto layout_from_buffer(const FrameOptions& options = {}) const -> FrameLayout
+    {
+        FrameFinder finder(width_, 3, dpi_, options);
+        for (std::size_t y = 0; y < height_; ++y) {
+            finder.push(&pixels_[y * width_ * 3], width_ * 3);
+        }
+        return finder.finish();
+    }
+
     [[nodiscard]] auto width() const noexcept -> std::size_t { return width_; }
 
 private:
@@ -178,6 +188,26 @@ TEST(FrameFinder, FindsTheSixWindowsOfTheStripHolder)
         expect_frame(layout.frames[i], windows[i], 0, 1);
         EXPECT_FALSE(layout.frames[i].empty);
     }
+}
+
+TEST(FrameFinder, BufferAndVectorLinesGiveTheSameFrames)
+{
+    Holder h;
+    static_cast<void>(strip_holder(h));
+    const FrameLayout from_vectors = h.layout();
+    const FrameLayout from_buffer = h.layout_from_buffer();
+    EXPECT_EQ(from_buffer.holder, from_vectors.holder);
+    EXPECT_EQ(from_buffer.frames, from_vectors.frames);
+    ASSERT_FALSE(from_vectors.frames.empty());
+}
+
+TEST(Frame, ComparesAllFields)
+{
+    const Frame f{1, 2, 3, 4, false};
+    EXPECT_EQ(f, (Frame{1, 2, 3, 4, false}));
+    EXPECT_NE(f, (Frame{1, 2, 3, 4, true}));
+    EXPECT_NE(f, (Frame{1, 2, 3, 5, false}));
+    EXPECT_NE(f, (Frame{0, 2, 3, 4, false}));
 }
 
 TEST(FrameFinder, InsetShrinksEveryFrame)
@@ -306,6 +336,21 @@ TEST(FrameSplitter, CutsEachFrameInTheCallersOrder)
     ASSERT_EQ(out[0].size(), 2U);
     EXPECT_THAT(out[0][0], ::testing::ElementsAre(6030, 6031, 6040, 6041));
     EXPECT_THAT(out[0][1], ::testing::ElementsAre(7030, 7031, 7040, 7041));
+}
+
+TEST(FrameSplitter, TakesLinesFromAnyBuffer)
+{
+    std::vector<Line> out;
+    FrameSplitter splitter(6, 2, {{1, 1, 3, 2, false}}, [&out](std::size_t, const Line& line) { out.push_back(line); });
+    for (std::size_t y = 0; y < 4; ++y) {
+        const Line line = numbered_line(y, 6);
+        splitter.push(line.data(), line.size());
+    }
+    ASSERT_EQ(out.size(), 2U);
+    EXPECT_THAT(out[0], ::testing::ElementsAre(1010, 1011, 1020, 1021, 1030, 1031));
+    EXPECT_THROW(splitter.push(nullptr, 12), std::invalid_argument);
+    const Line short_line(11);
+    EXPECT_THROW(splitter.push(short_line.data(), short_line.size()), std::invalid_argument);
 }
 
 TEST(FrameSplitter, AFrameRunningPastTheScanEndsShort)
