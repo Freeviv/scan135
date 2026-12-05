@@ -6,7 +6,7 @@ project(scan135
     LANGUAGES CXX)
 
 # Pre-release suffix of this version ("" for a final release); the git tag is v<version><suffix>.
-set(SCAN135_VERSION_SUFFIX "-beta.1")
+set(SCAN135_VERSION_SUFFIX "-beta.2")
 set(SCAN135_VERSION_FULL "${PROJECT_VERSION}${SCAN135_VERSION_SUFFIX}")
 configure_file(cmake/version.hpp.in ${PROJECT_BINARY_DIR}/include/scan135/version.hpp @ONLY)
 

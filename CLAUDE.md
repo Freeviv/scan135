@@ -7,4 +7,4 @@
 - Before committing: build and test (`cmake --preset debug && cmake --build --preset debug
   && ctest --preset debug`), and build the `scan135_docs` target, which fails on any
   Doxygen warning.
-- User-visible changes go into CHANGELOG.md under "Unreleased".
+- User-visible changes go into CHANGELOG.md under "Unreleased" (add the heading if missing).

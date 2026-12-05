@@ -3,7 +3,7 @@
 All notable changes to scan135. Versions follow [Semantic Versioning](https://semver.org/);
 while the major version is 0, a new minor version may change the API.
 
-## Unreleased
+## 0.1.0-beta.2 — 2026-12-05
 
 Suggestions from writing the Python bindings (README, "Embedding").
 

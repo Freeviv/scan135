@@ -4,7 +4,7 @@ C++17 library to drive the Plustek OpticFilm 135i film scanner (USB `07b3:1436`)
 without the vendor software. Linux first; the USB layer uses libusb, so macOS
 and Windows (with WinUSB) are possible. Reverse-engineering notes: [NOTES.md](NOTES.md).
 
-> **Status: beta (0.1.0-beta.1).** Initialisation, holder handling, calibration and
+> **Status: beta (0.1.0-beta.2).** Initialisation, holder handling, calibration and
 > scans at 600–7200 dpi (positive/negative, with or without infrared) work on the
 > real scanner, as do 16-bit TIFF output, IR dust removal and frame splitting.
 > Linux only so far; colour negative film is untried. Changes and known limitations:
